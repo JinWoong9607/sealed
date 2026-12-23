@@ -26,7 +26,13 @@ class TestcontainersConfiguration {
     @Bean
     @ServiceConnection
     RedpandaContainer redpandaContainer() {
-        return new RedpandaContainer(DockerImageName.parse("redpandadata/redpanda:v24.2.7"));
+        var broker = new RedpandaContainer(DockerImageName.parse("redpandadata/redpanda:v24.2.7"));
+        // Allow a dedicated data volume on small Docker runners without changing broker thresholds.
+        String tmpfs = System.getenv("TEST_REDPANDA_TMPFS");
+        if (tmpfs != null && !tmpfs.isBlank()) {
+            broker.withTmpFs(java.util.Map.of("/var/lib/redpanda/data", tmpfs));
+        }
+        return broker;
     }
 
 }
