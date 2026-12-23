@@ -26,3 +26,6 @@ spring:
 
 outbox:
   enabled: true
+
+auth:
+  jwks-uri: ${JWKS_URI:http://localhost:8082/.well-known/jwks.json}
