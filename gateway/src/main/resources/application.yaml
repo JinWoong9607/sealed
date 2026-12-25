@@ -13,6 +13,10 @@ spring:
               uri: ${SEALED_URI:http://localhost:8081}
               predicates:
                 - Path=/api/sealeds/**
+            - id: notification-service
+              uri: ${NOTIFICATION_URI:http://localhost:8083}
+              predicates:
+                - Path=/api/notifications/**
 
 auth:
   jwks-uri: ${JWKS_URI:http://localhost:8082/.well-known/jwks.json}

@@ -1,7 +1,6 @@
-package com.roqhrcl.sealed.config;
+package com.roqhrcl.common.security;
 
 import com.nimbusds.jose.RemoteKeySourceException;
-import com.roqhrcl.common.security.AccessTokens;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -10,7 +9,7 @@ import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.web.*;
 
 @Configuration
-class ApiSecurity {
+public class ApiSecurity {
     @Bean
     JwtDecoder decoder(@Value("${auth.jwks-uri}") String uri) {
         var decoder = NimbusJwtDecoder.withJwkSetUri(uri).build();
