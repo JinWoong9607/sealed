@@ -1,5 +1,6 @@
 package com.roqhrcl.common.outbox;
 
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -31,6 +32,11 @@ public class OutboxAutoConfiguration {
     @ConditionalOnBooleanProperty(name = "outbox.relay.enabled", matchIfMissing = true)
     @EnableScheduling
     static class RelayConfiguration {
+        @Bean
+        ThreadPoolTaskScheduler relayScheduler() {
+            return new ThreadPoolTaskScheduler();
+        }
+
         @Bean
         @ConditionalOnMissingBean
         OutboxRelay outboxRelay(EntityManager entityManager, KafkaTemplate<String, String> kafkaTemplate, TransactionTemplate transactionTemplate, @Value("${outbox.relay.batch-size:100}") int batchSize) {

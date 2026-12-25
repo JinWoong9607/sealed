@@ -34,7 +34,7 @@ public class OutboxRelay {
         this.batchSize = batchSize;
     }
 
-    @Scheduled(fixedDelayString = "${outbox.relay.fixed-delay:1000}")
+    @Scheduled(scheduler = "relayScheduler", fixedDelayString = "${outbox.relay.fixed-delay:1000}")
     public void relay() {
         transactionTemplate.executeWithoutResult(status -> {
             @SuppressWarnings("unchecked")
@@ -58,8 +58,8 @@ public class OutboxRelay {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             Throwable cause = error.getCause() == null ? error : error.getCause();
             event.markFailed(cause.getClass().getSimpleName());
-            log.warn("Outbox send failed eventId={} attempts={} cause={}",
-                    event.getEventId(), event.getAttempts(), event.getLastError());
+            log.warn("Outbox send failed attempts={} cause={}",
+                    event.getAttempts(), event.getLastError());
         }
     }
 }
