@@ -1,5 +1,6 @@
 package com.roqhrcl.sealed.config;
 
+import com.roqhrcl.common.security.ApiSecurity;
 import com.nimbusds.jose.*;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.*;

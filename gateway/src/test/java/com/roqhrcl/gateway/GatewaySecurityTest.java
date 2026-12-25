@@ -55,6 +55,7 @@ class GatewaySecurityTest {
         String url = "http://127.0.0.1:" + upstream.getAddress().getPort();
         registry.add("auth.jwks-uri", () -> url + "/.well-known/jwks.json");
         registry.add("SEALED_URI", () -> url);
+        registry.add("NOTIFICATION_URI", () -> url);
     }
 
     @AfterAll
@@ -119,5 +120,19 @@ class GatewaySecurityTest {
             unavailable = false;
         }
         assertThat(request(unknown).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void routesNotificationListCountAndReadWithBearer() throws Exception {
+        String token = sign("sealed-auth", "7", 300);
+        for (String suffix : java.util.List.of("", "/unread-count", "/3/read")) {
+            String path = "/api/notifications" + suffix;
+            var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                    .header("Authorization", "Bearer " + token);
+            if (suffix.endsWith("/read")) builder.method("PATCH", HttpRequest.BodyPublishers.noBody());
+            var response = HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body()).isEqualTo(path + " Bearer " + token);
+        }
     }
 }
