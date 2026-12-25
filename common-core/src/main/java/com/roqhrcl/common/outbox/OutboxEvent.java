@@ -39,6 +39,7 @@ public class OutboxEvent {
     private int attempts;
 
     private String lastError;
+    private Instant lastFailedAt;
 
     protected OutboxEvent() {}
 
@@ -51,6 +52,7 @@ public class OutboxEvent {
     public void markFailed(String error) {
         this.attempts++;
         this.lastError = error;
+        this.lastFailedAt = Instant.now();
     }
 
     public OutboxEvent(UUID eventId, String aggregateId, String eventType,
