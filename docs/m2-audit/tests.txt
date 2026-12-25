@@ -1,0 +1,15 @@
+com.roqhrcl.notification.NotificationConsumerTest tests=4 failures=0 errors=0 skipped=0 time=31.773
+  invalidJsonVersionAndPersistentDbFailureGoToDltThenContinue() 11.067
+  duplicateAndRegeneratedIdsProduceOneNotification() 0.171
+  transientDatabaseFailureRollsBackDedupAndRetries() 1.035
+  failedDltSendDoesNotAdvanceOffset() 1.154
+com.roqhrcl.sealed.RelayRecoveryTest tests=4 failures=0 errors=0 skipped=0 time=32.298
+  unreachableBrokerPreservesRowAndRecoveryResends() 6.262
+  failedHeadYieldsNextBatchAndReportsBacklog() 0.127
+  poisonDoesNotBlockHealthyRecords() 0.068
+  brokerAckBeforeRollbackProducesTwoCopiesWithSameEventId() 4.577
+com.roqhrcl.sealed.RevealSchedulerTest tests=4 failures=0 errors=0 skipped=0 time=2.333
+  migratesPendingIndex() 0.011
+  rollbackRestoresEligibility() 0.035
+  cancellationInProgressAtDeadlineWins() 1.162
+  overlappingWorkersSkipLockedAndDrainBacklogAfterRestart() 0.039

@@ -1,0 +1,104 @@
+CREATE SCHEMA
+SET
+CREATE TABLE
+INSERT 0 100000
+ALTER INDEX
+ANALYZE
+                                                                       QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.29..28.98 rows=100 width=30) (actual time=0.020..0.055 rows=100 loops=1)
+   Buffers: shared hit=104
+   ->  LockRows  (cost=0.29..2827.62 rows=9853 width=30) (actual time=0.019..0.048 rows=100 loops=1)
+         Buffers: shared hit=104
+         ->  Index Scan using sealed_pending_reveal on sealed_gifts  (cost=0.29..2729.09 rows=9853 width=30) (actual time=0.016..0.031 rows=100 loops=1)
+               Index Cond: (reveal_at <= statement_timestamp())
+               Filter: ((canceled_at IS NULL) AND (reveal_event_recorded_at IS NULL))
+               Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=73
+ Planning Time: 0.354 ms
+ Execution Time: 0.076 ms
+(12 rows)
+
+ delta | eligible | cancel
+-------+----------+--------
+    -1 | t        | f
+     0 | t        | f
+     1 | f        | t
+(3 rows)
+
+You are now connected to database "notify_db" as user "postgres".
+BEGIN
+CREATE TABLE
+INSERT 0 100000
+ANALYZE
+PREPARE
+                                                                        QUERY PLAN
+----------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.29..4.42 rows=20 width=51) (actual time=5.801..5.807 rows=20 loops=1)
+   Buffers: local hit=848 read=427 written=56
+   ->  Index Scan Backward using notifications_pkey on notifications  (cost=0.29..4173.29 rows=20197 width=51) (actual time=5.800..5.804 rows=20 loops=1)
+         Filter: (recipient_id = '8'::bigint)
+         Rows Removed by Filter: 80000
+         Buffers: local hit=848 read=427 written=56
+ Planning:
+   Buffers: shared hit=32, local read=2 written=2
+ Planning Time: 0.247 ms
+ Execution Time: 5.821 ms
+(10 rows)
+
+                                                                                  QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=260.23..260.28 rows=20 width=51) (actual time=0.150..0.152 rows=20 loops=1)
+   Buffers: local hit=68 read=15
+   ->  Sort  (cost=260.23..260.40 rows=71 width=51) (actual time=0.150..0.150 rows=20 loops=1)
+         Sort Key: id DESC
+         Sort Method: top-N heapsort  Memory: 30kB
+         Buffers: local hit=68 read=15
+         ->  Bitmap Heap Scan on notifications  (cost=5.03..258.34 rows=71 width=51) (actual time=0.060..0.119 rows=70 loops=1)
+               Recheck Cond: (recipient_id = '101'::bigint)
+               Filter: (id < '90000'::bigint)
+               Rows Removed by Filter: 10
+               Heap Blocks: exact=80
+               Buffers: local hit=68 read=15
+               ->  Bitmap Index Scan on notifications_recipient_id_gift_id_notification_type_key  (cost=0.00..5.01 rows=79 width=0) (actual time=0.038..0.038 rows=80 loops=1)
+                     Index Cond: (recipient_id = '101'::bigint)
+                     Buffers: local read=3
+ Planning Time: 0.133 ms
+ Execution Time: 0.195 ms
+(17 rows)
+
+                                                                                   QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=2505.97..2505.98 rows=1 width=8) (actual time=2.746..2.746 rows=1 loops=1)
+   Buffers: shared hit=3, local hit=4 read=406
+   ->  Bitmap Heap Scan on notifications  (cost=932.40..2500.87 rows=2040 width=0) (actual time=0.862..2.660 rows=2000 loops=1)
+         Recheck Cond: (recipient_id = 8)
+         Filter: (read_at IS NULL)
+         Rows Removed by Filter: 18000
+         Heap Blocks: exact=264
+         Buffers: shared hit=3, local hit=4 read=406
+         ->  Bitmap Index Scan on notifications_recipient_id_gift_id_notification_type_key  (cost=0.00..931.89 rows=20197 width=0) (actual time=0.833..0.834 rows=20000 loops=1)
+               Index Cond: (recipient_id = 8)
+               Buffers: shared hit=3, local hit=2 read=144
+ Planning:
+   Buffers: shared hit=8
+ Planning Time: 0.063 ms
+ Execution Time: 2.775 ms
+(15 rows)
+
+                                                               QUERY PLAN
+-----------------------------------------------------------------------------------------------------------------------------------------
+ Update on notifications  (cost=0.29..8.31 rows=0 width=0) (actual time=0.060..0.060 rows=0 loops=1)
+   Buffers: local hit=10 read=4 dirtied=4
+   ->  Index Scan using notifications_pkey on notifications  (cost=0.29..8.31 rows=1 width=14) (actual time=0.013..0.014 rows=1 loops=1)
+         Index Cond: (id = 10)
+         Filter: (recipient_id = 8)
+         Buffers: local hit=1 read=2
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.050 ms
+ Execution Time: 0.076 ms
+(10 rows)
+
+ROLLBACK

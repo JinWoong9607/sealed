@@ -1,0 +1,59 @@
+drain 5073|0|0
+drained 8502|8502|1
+reads 4251
+broker PARTITION  LEADER  EPOCH  REPLICAS  LOG-START-OFFSET  HIGH-WATERMARK
+0          0       1      [0]       0                 1460
+1          0       1      [0]       0                 1350
+2          0       1      [0]       0                 1392
+3          0       1      [0]       0                 1480
+4          0       1      [0]       0                 1438
+5          0       1      [0]       0                 1382
+task complete
+baseline 0|0|0
+2.21 1|0|0 0
+12.41 2|1|1 1
+15.7 2|1|1 1
+resumed
+15.88 0|0|0 1
+after SealedGiftRevealed|1|t
+SealedGiftScheduled|2|t 1
+topic PARTITION  LEADER  EPOCH  REPLICAS  LOG-START-OFFSET  HIGH-WATERMARK
+0          0       1      [0]       0                 1463
+1          0       1      [0]       0                 1350
+2          0       1      [0]       0                 1392
+3          0       1      [0]       0                 1480
+4          0       1      [0]       0                 1438
+5          0       1      [0]       0                 1382
+db 8504
+db ids, records, unique, missing, extra, repeated, outage ID copies 8504 8505 8504 0 0 1 2
+payload markers 0
+end delay,p95,max seconds 00:01:22.097141|77.8129118|82.160647
+valid [200, 200, 200]
+missing kid [401, 401, 401]
+warm [200, 200, 200]
+auth stopped cache [200, 200, 200]
+auth stopped unknown [503, 503, 503]
+auth stopped cache after miss [200, 200, 200]
+gateway marker matches 0 errors 0
+auth-service marker matches 0 errors 0
+sealed-service marker matches 0 errors 0
+notification-service marker matches 0 errors 0
+task complete
+receipts, notifications, owner 2|1|8
+receipts, notifications, owner 3|1|8
+receipts, notifications, owner 3|1|8
+receipts, notifications, owner 4|2|8
+recipients 8
+9
+poison,good invalid topic|2|f|InvalidTopicException
+audit-good|1|t|
+poison,good invalid topic|4|f|InvalidTopicException
+audit-good|1|t|
+poison,good invalid topic|6|f|InvalidTopicException
+audit-good|1|t|
+poison,good invalid topic|8|f|InvalidTopicException
+audit-good|1|t|
+task complete
+producer log copies 3 fields ['key=', 'eventId', 'giftId']
+stall 8.220
+task complete
