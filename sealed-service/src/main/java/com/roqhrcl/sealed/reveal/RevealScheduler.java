@@ -1,5 +1,7 @@
 package com.roqhrcl.sealed.reveal;
 
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.context.annotation.Bean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -15,7 +17,12 @@ class RevealScheduler {
         this.worker = worker;
     }
 
-    @Scheduled(fixedDelayString = "${reveal.fixed-delay:${outbox.relay.fixed-delay:1000}}")
+    @Bean
+    ThreadPoolTaskScheduler revealSchedulerPool() {
+        return new ThreadPoolTaskScheduler();
+    }
+
+    @Scheduled(scheduler = "revealSchedulerPool", fixedDelayString = "${reveal.fixed-delay:${outbox.relay.fixed-delay:1000}}")
     void poll() {
         worker.run();
     }
