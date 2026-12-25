@@ -9,6 +9,7 @@ import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.web.server.*;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
+import org.springframework.web.reactive.function.client.WebClientException;
 import reactor.core.publisher.Mono;
 
 @Configuration
@@ -17,17 +18,22 @@ class GatewaySecurity {
     ReactiveJwtDecoder decoder(@Value("${auth.jwks-uri}") String uri) {
         var decoder = NimbusReactiveJwtDecoder.withJwkSetUri(uri).build();
         decoder.setJwtValidator(AccessTokens.validator());
-        return decoder;
+        // Nimbus wraps remote key retrieval in IllegalStateException. Route transport
+        // failures through Spring Security's entry point without leaking the upstream body.
+        return token -> decoder.decode(token).onErrorMap(
+                e -> AccessTokens.causedBy(e, WebClientException.class),
+                e -> new BadJwtException("JWKS unavailable", e));
     }
 
     @Bean
     SecurityWebFilterChain security(ServerHttpSecurity http) {
         ServerAuthenticationEntryPoint unauthorized = (exchange, error) -> {
             var response = exchange.getResponse();
-            response.setStatusCode(HttpStatus.UNAUTHORIZED);
-            response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            boolean unavailable = AccessTokens.causedBy(error, WebClientException.class);
+            response.setStatusCode(unavailable ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.UNAUTHORIZED);
+            if (!unavailable) response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
             response.getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);
-            var bytes = AccessTokens.UNAUTHORIZED.getBytes(StandardCharsets.UTF_8);
+            var bytes = (unavailable ? AccessTokens.JWKS_UNAVAILABLE : AccessTokens.UNAUTHORIZED).getBytes(StandardCharsets.UTF_8);
             return response.writeWith(Mono.just(response.bufferFactory().wrap(bytes)));
         };
         return http.csrf(csrf -> csrf.disable())

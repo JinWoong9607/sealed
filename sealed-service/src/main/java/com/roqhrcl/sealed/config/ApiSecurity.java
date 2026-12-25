@@ -1,5 +1,6 @@
 package com.roqhrcl.sealed.config;
 
+import com.nimbusds.jose.RemoteKeySourceException;
 import com.roqhrcl.common.security.AccessTokens;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
@@ -14,16 +15,28 @@ class ApiSecurity {
     JwtDecoder decoder(@Value("${auth.jwks-uri}") String uri) {
         var decoder = NimbusJwtDecoder.withJwkSetUri(uri).build();
         decoder.setJwtValidator(AccessTokens.validator());
-        return decoder;
+        return token -> {
+            try {
+                return decoder.decode(token);
+            } catch (JwtException error) {
+                // A generic JwtException becomes AuthenticationServiceException and bypasses
+                // the bearer entry point. Preserve the transport cause for the 503 response.
+                if (AccessTokens.causedBy(error, RemoteKeySourceException.class)) {
+                    throw new BadJwtException("JWKS unavailable", error);
+                }
+                throw error;
+            }
+        };
     }
 
     @Bean
     SecurityFilterChain security(HttpSecurity http) throws Exception {
         AuthenticationEntryPoint unauthorized = (request, response, error) -> {
-            response.setStatus(401);
-            response.setHeader("WWW-Authenticate", "Bearer");
+            boolean unavailable = AccessTokens.causedBy(error, RemoteKeySourceException.class);
+            response.setStatus(unavailable ? 503 : 401);
+            if (!unavailable) response.setHeader("WWW-Authenticate", "Bearer");
             response.setContentType("application/problem+json");
-            response.getWriter().write(AccessTokens.UNAUTHORIZED);
+            response.getWriter().write(unavailable ? AccessTokens.JWKS_UNAVAILABLE : AccessTokens.UNAUTHORIZED);
         };
         return http.csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

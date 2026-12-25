@@ -4,6 +4,10 @@ import com.roqhrcl.common.error.ErrorCode;
 
 public enum SealedErrorCode implements ErrorCode {
 
+    INVALID_GIFT(400, "선물 요청을 확인하세요"),
+    INVALID_REVEAL_TIME(400, "미래의 공개 시각을 지정하세요"),
+    IDEMPOTENCY_KEY_CONFLICT(409, "다른 예약에 사용된 키입니다"),
+    SEALED_ALREADY_REVEALED(409, "이미 공개된 선물입니다"),
     SEALED_NOT_FOUND(404, "SEALED를 찾을 수 없습니다"),
     SEALED_NOT_REVEALED(409, "아직 공개 시각이 아닙니다");
 
