@@ -36,7 +36,7 @@ public class GiftService {
         var inserted = gifts.insert(sender, key, hash, request);
         if (inserted.isPresent()) {
             long id = inserted.get();
-            emit("SealedGiftScheduled", id);
+            emit("SealedGiftScheduled", id, 1);
             return gifts.detail(id, sender);
         }
         // A separate statement sees the concurrent winner under READ COMMITTED.
@@ -58,14 +58,15 @@ public class GiftService {
     @Transactional
     public void cancel(long sender, long id) {
         if (gifts.cancel(id, sender)) {
-            emit("SealedGiftCanceled", id);
+            emit("SealedGiftCanceled", id, 2);
         } else if (!gifts.alreadyCanceled(id, sender)) {
             throw new BusinessException(SEALED_ALREADY_REVEALED);
         }
     }
 
-    private void emit(String type, long id) {
-        outbox.write(SEALED_EVENTS, EventEnvelope.of(type, 1, Long.toString(id), Map.of("giftId", id)));
+    private void emit(String type, long id, long sequence) {
+        outbox.write(SEALED_EVENTS, EventEnvelope.of(type, 1, Long.toString(id), Map.of("giftId", id)),
+                sequence);
     }
 
     @Transactional
