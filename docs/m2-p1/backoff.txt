@@ -1,0 +1,9 @@
+attempt=0 samples=10000 range_ms=500..1000
+attempt=1 samples=10000 range_ms=1000..2000
+attempt=2 samples=10000 range_ms=2000..4000
+attempt=3 samples=10000 range_ms=4000..7998
+attempt=4 samples=10000 range_ms=8000..15999
+attempt=5 samples=10000 range_ms=16001..32000
+attempt=6 samples=10000 range_ms=30000..59998
+attempt=7 samples=10000 range_ms=30000..59997
+attempt=1000 samples=10000 range_ms=30000..59999

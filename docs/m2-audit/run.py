@@ -340,6 +340,9 @@ with tempfile.TemporaryDirectory() as wd:
                 stdout=target,
                 check=True,
             )
+        with open("docs/m2-p1/compare.sql") as query, open(out / "compare.txt", "w") as target:
+            sp.run(["docker","exec","-i",cid,"psql","-U","postgres","-d","notify_db",
+                    "-v","ON_ERROR_STOP=1"],stdin=query,stdout=target,check=True)
         with open(out / "poll.txt", "w") as target:
             sp.run(["python", "docs/m2-audit/poll.py", cid], stdout=target, check=True)
         print("drain", backlog())
@@ -372,6 +375,7 @@ with tempfile.TemporaryDirectory() as wd:
             ],
         )
         print("baseline", backlog())
+        print("settings",os.getenv("OUTBOX_RELAY_MAXINFLIGHT","default"),os.getenv("FIXED","no"))
         docker("kill", "--signal=STOP", broker)
         try:
             now = time.monotonic()
@@ -396,7 +400,10 @@ with tempfile.TemporaryDirectory() as wd:
                 f"update sealed_gifts set created_at=now()-interval '2 days',reveal_at=now()-interval '1 day' where id={probe}",
             )
             sample()
-            time.sleep(10)
+            for _ in range(10):
+                print("idle_outbox_seconds",sql("sealed", """select coalesce(max(extract(epoch from clock_timestamp()-xact_start)),0)
+                from pg_stat_activity where state='idle in transaction' and query ilike '%outbox%'"""))
+                time.sleep(.9)
             sample()
             time.sleep(3)
             sample()
@@ -597,8 +604,8 @@ with tempfile.TemporaryDirectory() as wd:
         )
         sql(
             "sealed",
-            """insert into outbox(event_id,aggregate_id,event_type,topic,payload,occurred_at)
-        values(gen_random_uuid(),'0','probe','invalid topic','{}',now()),(gen_random_uuid(),'0','probe','audit-good','{}',now())""",
+            """insert into outbox(event_id,aggregate_id,event_type,topic,payload,occurred_at,status,next_attempt_at,aggregate_sequence)
+        values(gen_random_uuid(),'0','probe','invalid topic','{}',now(),'PENDING',now(),1),(gen_random_uuid(),'0','probe','audit-good','{}',now(),'PENDING',now(),1)""",
         )
         for _ in range(4):
             time.sleep(2)
@@ -611,8 +618,8 @@ with tempfile.TemporaryDirectory() as wd:
             )
         sql(
             "sealed",
-            f"""insert into outbox(event_id,aggregate_id,event_type,topic,payload,occurred_at)
-        select gen_random_uuid(),aggregate_id,'probe-copy','invalid topic',payload,now() from outbox where aggregate_id='{probe}' and event_type='SealedGiftRevealed'""",
+            f"""insert into outbox(event_id,aggregate_id,event_type,topic,payload,occurred_at,status,next_attempt_at,aggregate_sequence)
+        select gen_random_uuid(),aggregate_id,'probe-copy','invalid topic',payload,now(),'PENDING',now(),2 from outbox where aggregate_id='{probe}' and event_type='SealedGiftRevealed'""",
         )
         time.sleep(3)
         lines = [

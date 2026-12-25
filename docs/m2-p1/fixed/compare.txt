@@ -1,0 +1,121 @@
+BEGIN
+SELECT 100000
+CREATE TABLE
+ALTER TABLE
+CREATE TABLE
+                                                     QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------
+ Insert on baseline  (cost=0.00..2826.24 rows=0 width=0) (actual time=280.468..280.469 rows=0 loops=1)
+   Buffers: shared hit=7, local hit=661873 read=1025 dirtied=2556 written=5147
+   ->  Seq Scan on fixture  (cost=0.00..2826.24 rows=90112 width=88) (actual time=0.034..50.864 rows=100000 loops=1)
+         Buffers: shared hit=2, local hit=100002 read=1022 written=721
+ Planning:
+   Buffers: shared hit=16
+ Planning Time: 0.262 ms
+ Execution Time: 280.486 ms
+(8 rows)
+
+                                                     QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------
+ Insert on candidate  (cost=0.00..2826.24 rows=0 width=0) (actual time=385.501..385.502 rows=0 loops=1)
+   Buffers: shared hit=4, local hit=912844 read=7512 dirtied=9620 written=12728
+   ->  Seq Scan on fixture  (cost=0.00..2826.24 rows=90112 width=88) (actual time=0.141..39.955 rows=100000 loops=1)
+         Buffers: shared hit=2, local hit=99999 read=1025 dirtied=1 written=792
+ Planning Time: 0.107 ms
+ Execution Time: 385.547 ms
+(6 rows)
+
+  relname  |  bytes
+-----------+----------
+ baseline  | 10149888
+ candidate | 14909440
+(2 rows)
+
+ANALYZE
+ANALYZE
+                                                             QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------
+ Update on baseline  (cost=0.29..474.45 rows=0 width=0) (actual time=4.926..4.926 rows=0 loops=1)
+   Buffers: local hit=9952 read=238 dirtied=248 written=18
+   ->  Index Scan using baseline_pkey on baseline  (cost=0.29..474.45 rows=50 width=14) (actual time=0.024..1.248 rows=1000 loops=1)
+         Index Cond: (id <= 10000)
+         Filter: ((id % '10'::bigint) = 0)
+         Rows Removed by Filter: 9000
+         Buffers: local read=161 written=3
+ Planning:
+   Buffers: shared hit=18, local read=2
+ Planning Time: 0.179 ms
+ Execution Time: 4.945 ms
+(11 rows)
+
+                                                              QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------
+ Update on candidate  (cost=0.29..474.97 rows=0 width=0) (actual time=5.578..5.578 rows=0 loops=1)
+   Buffers: local hit=12881 read=309 dirtied=317 written=14
+   ->  Index Scan using candidate_pkey on candidate  (cost=0.29..474.97 rows=50 width=14) (actual time=0.023..1.227 rows=1000 loops=1)
+         Index Cond: (id <= 10000)
+         Filter: ((id % '10'::bigint) = 0)
+         Rows Removed by Filter: 9000
+         Buffers: local read=161
+ Planning:
+   Buffers: shared hit=10, local read=4
+ Planning Time: 0.160 ms
+ Execution Time: 5.593 ms
+(11 rows)
+
+ROLLBACK
+You are now connected to database "sealed_db" as user "postgres".
+BEGIN
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+INSERT 0 100000
+INSERT 0 100000
+ANALYZE
+ANALYZE
+                                                               QUERY PLAN
+-----------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.29..33.96 rows=100 width=183) (actual time=0.020..0.059 rows=100 loops=1)
+   Buffers: local hit=100 read=4 dirtied=2
+   ->  LockRows  (cost=0.29..3359.59 rows=9977 width=183) (actual time=0.020..0.053 rows=100 loops=1)
+         Buffers: local hit=100 read=4 dirtied=2
+         ->  Index Scan using v5_retry_order on v5  (cost=0.29..3259.82 rows=9977 width=183) (actual time=0.019..0.039 rows=100 loops=1)
+               Filter: (published_at IS NULL)
+               Buffers: local read=4
+ Planning:
+   Buffers: shared hit=76, local read=1
+ Planning Time: 0.309 ms
+ Execution Time: 0.082 ms
+(11 rows)
+
+                                                                                            QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.70..884.53 rows=100 width=34) (actual time=0.047..0.466 rows=100 loops=1)
+   Buffers: local hit=216 read=89 dirtied=2
+   ->  LockRows  (cost=0.70..964.07 rows=109 width=34) (actual time=0.047..0.459 rows=100 loops=1)
+         Buffers: local hit=216 read=89 dirtied=2
+         ->  Nested Loop Anti Join  (cost=0.70..962.98 rows=109 width=34) (actual time=0.046..0.439 rows=100 loops=1)
+               Join Filter: (((c.topic)::text = (o.topic)::text) AND ((c.aggregate_id)::text = (o.aggregate_id)::text))
+               Buffers: local hit=116 read=89
+               ->  Nested Loop Anti Join  (cost=0.57..952.93 rows=109 width=38) (actual time=0.039..0.415 rows=100 loops=1)
+                     Buffers: local hit=115 read=89
+                     ->  Index Scan using current_rows_next_attempt_at_id_idx on current_rows o  (cost=0.29..201.86 rows=113 width=40) (actual time=0.022..0.047 rows=100 loops=1)
+                           Index Cond: (next_attempt_at <= statement_timestamp())
+                           Filter: ((status)::text = 'PENDING'::text)
+                           Buffers: local read=4
+                     ->  Index Scan using current_rows_topic_aggregate_id_aggregate_sequence_idx on current_rows p  (cost=0.29..6.65 rows=1 width=24) (actual time=0.003..0.003 rows=0 loops=100)
+                           Index Cond: (((topic)::text = (o.topic)::text) AND ((aggregate_id)::text = (o.aggregate_id)::text) AND (aggregate_sequence < o.aggregate_sequence))
+                           Filter: ((status)::text = ANY ('{PENDING,CLAIMED}'::text[]))
+                           Buffers: local hit=115 read=85
+               ->  Materialize  (cost=0.12..8.15 rows=1 width=16) (actual time=0.000..0.000 rows=0 loops=100)
+                     Buffers: local hit=1
+                     ->  Index Scan using current_rows_topic_aggregate_id_idx on current_rows c  (cost=0.12..8.14 rows=1 width=16) (actual time=0.003..0.003 rows=0 loops=1)
+                           Filter: ((status)::text = 'CLAIMED'::text)
+                           Buffers: local hit=1
+ Planning:
+   Buffers: shared hit=92, local hit=4 read=8
+ Planning Time: 0.592 ms
+ Execution Time: 0.545 ms
+(26 rows)
+
+ROLLBACK
