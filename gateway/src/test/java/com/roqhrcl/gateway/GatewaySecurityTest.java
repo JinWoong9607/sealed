@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class GatewaySecurityTest {
     static HttpServer upstream;
     static RSAKey key;
+    static volatile boolean unavailable;
+    static volatile boolean dropConnection;
     @LocalServerPort int port;
 
     @DynamicPropertySource
@@ -30,7 +32,16 @@ class GatewaySecurityTest {
         key = new RSAKeyGenerator(2048).keyID("test").generate();
         upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         upstream.createContext("/", exchange -> {
+            if (dropConnection && exchange.getRequestURI().getPath().equals("/.well-known/jwks.json")) {
+                exchange.close();
+                return;
+            }
             String path = exchange.getRequestURI().getPath();
+            if (unavailable && path.equals("/.well-known/jwks.json")) {
+                exchange.sendResponseHeaders(503, -1);
+                exchange.close();
+                return;
+            }
             String body = path.equals("/.well-known/jwks.json")
                     ? new JWKSet(key.toPublicJWK()).toString()
                     : path + " " + exchange.getRequestHeaders().getFirst("Authorization");
@@ -52,9 +63,13 @@ class GatewaySecurityTest {
     }
 
     private String sign(String issuer, String subject, int seconds) throws Exception {
+        return sign(issuer, subject, seconds, "test");
+    }
+
+    private String sign(String issuer, String subject, int seconds, String kid) throws Exception {
         var claims = new JWTClaimsSet.Builder().issuer(issuer).subject(subject)
                 .expirationTime(Date.from(Instant.now().plusSeconds(seconds))).build();
-        var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("test").build(), claims);
+        var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(kid).build(), claims);
         token.sign(new RSASSASigner(key));
         return token.serialize();
     }
@@ -81,5 +96,28 @@ class GatewaySecurityTest {
         assertThat(request(sign("sealed-auth", "0", 300)).statusCode()).isEqualTo(401);
         String token = sign("sealed-auth", "7", 300);
         assertThat(request(token.substring(0, token.lastIndexOf('.') + 1) + "AA").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void distinguishesUnavailableJwksFromUnknownKeyAndUsesCache() throws Exception {
+        String known = sign("sealed-auth", "7", 300);
+        String unknown = sign("sealed-auth", "7", 300, "missing");
+        assertThat(request(unknown).statusCode()).isEqualTo(401);
+        assertThat(request(known).statusCode()).isEqualTo(200);
+        unavailable = true;
+        try {
+            assertThat(request(known).statusCode()).isEqualTo(200);
+            var response = request(unknown);
+            assertThat(response.statusCode()).isEqualTo(503);
+            assertThat(response.body()).contains("JWKS_UNAVAILABLE");
+            assertThat(request(known).statusCode()).isEqualTo(200);
+            unavailable = false;
+            dropConnection = true;
+            assertThat(request(unknown).statusCode()).isEqualTo(503);
+        } finally {
+            dropConnection = false;
+            unavailable = false;
+        }
+        assertThat(request(unknown).statusCode()).isEqualTo(401);
     }
 }

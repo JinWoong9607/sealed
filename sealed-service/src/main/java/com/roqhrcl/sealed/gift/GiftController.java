@@ -18,18 +18,18 @@ class GiftController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    SealedGift schedule(@AuthenticationPrincipal Jwt jwt,
+    GiftDetailResponse schedule(@AuthenticationPrincipal Jwt jwt,
                         @RequestHeader("Idempotency-Key") String key, @RequestBody ScheduleGift request) {
         return gifts.schedule(Long.parseLong(jwt.getSubject()), key, request);
     }
 
     @GetMapping("/{id}")
-    SealedGift detail(@AuthenticationPrincipal Jwt jwt, @PathVariable long id) {
+    GiftDetailResponse detail(@AuthenticationPrincipal Jwt jwt, @PathVariable long id) {
         return gifts.detail(Long.parseLong(jwt.getSubject()), id);
     }
 
     @GetMapping("/sent")
-    List<SealedGift> sent(@AuthenticationPrincipal Jwt jwt,
+    List<GiftSummaryResponse> sent(@AuthenticationPrincipal Jwt jwt,
                           @RequestParam(required = false) Instant before,
                           @RequestParam(required = false) Long beforeId,
                           @RequestParam(defaultValue = "20") int limit) {
@@ -37,7 +37,7 @@ class GiftController {
     }
 
     @GetMapping("/received")
-    List<SealedGift> received(@AuthenticationPrincipal Jwt jwt,
+    List<GiftSummaryResponse> received(@AuthenticationPrincipal Jwt jwt,
                               @RequestParam(required = false) Instant before,
                               @RequestParam(required = false) Long beforeId,
                               @RequestParam(defaultValue = "20") int limit) {

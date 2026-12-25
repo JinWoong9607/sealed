@@ -10,6 +10,16 @@ public final class AccessTokens {
     public static final String UNAUTHORIZED =
             "{\"status\":401,\"title\":\"Unauthorized\",\"code\":\"UNAUTHORIZED\"}";
 
+    public static final String JWKS_UNAVAILABLE =
+            "{\"status\":503,\"title\":\"Service Unavailable\",\"code\":\"JWKS_UNAVAILABLE\"}";
+
+    public static boolean causedBy(Throwable failure, Class<? extends Throwable> type) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (type.isInstance(cause)) return true;
+        }
+        return false;
+    }
+
     public static OAuth2TokenValidator<Jwt> validator() {
         // sealed-auth is a literal issuer, not a discovery URL.
         return new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), jwt -> {

@@ -32,3 +32,11 @@ outbox:
 
 auth:
   jwks-uri: ${JWKS_URI:http://localhost:8082/.well-known/jwks.json}
+
+# Hibernate may log the driver's failing row before the exception reaches MVC.
+logging:
+  level:
+    org.hibernate.orm.jdbc.error: "OFF"
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
+    org.hibernate.orm.jdbc.bind: "OFF"
+    org.springframework.jdbc.core.StatementCreatorUtils: "OFF"

@@ -68,27 +68,39 @@ class GiftRepository {
                         ELSE 'SCHEDULED' END AS status
             """;
 
-    private static final RowMapper<SealedGift> ROW = (rs, n) -> new SealedGift(
+    private static final RowMapper<GiftSummaryResponse> SUMMARY = (rs, n) -> new GiftSummaryResponse(
             rs.getLong("id"), rs.getLong("sender_id"), rs.getLong("recipient_id"),
             rs.getString("title"), rs.getTimestamp("created_at").toInstant(),
-            rs.getTimestamp("reveal_at").toInstant(), SealedGift.Status.valueOf(rs.getString("status")),
-            rs.getString("visible_content"));
+            rs.getTimestamp("reveal_at").toInstant(), GiftDetailResponse.Status.valueOf(rs.getString("status")));
 
-    SealedGift detail(long id, long viewer) {
+    private static final RowMapper<GiftDetailResponse> DETAIL = (rs, n) -> {
+        var row = SUMMARY.mapRow(rs, n);
+        return new GiftDetailResponse(row.id(), row.senderId(), row.recipientId(), row.title(),
+                row.createdAt(), row.revealAt(), row.status(), rs.getString("visible_content"));
+    };
+
+    GiftDetailResponse detail(long id, long viewer) {
+        // READ COMMITTED takes a fresh snapshot for the second statement. Never project
+        // the content or decide visibility from the snapshot taken before waiting.
+        var locked = db.queryForList("""
+                SELECT id FROM sealed_gifts WHERE id = ? AND (sender_id = ? OR recipient_id = ?)
+                FOR SHARE
+                """, Long.class, id, viewer, viewer);
+        if (locked.isEmpty()) throw new BusinessException(SEALED_NOT_FOUND);
         return db.query(METADATA + """
                 , CASE WHEN sender_id = ? OR (canceled_at IS NULL AND reveal_at <= statement_timestamp())
                        THEN content END AS visible_content
                 FROM sealed_gifts WHERE id = ? AND (sender_id = ? OR recipient_id = ?)
-                """, ROW, viewer, id, viewer, viewer).stream().findFirst()
+                """, DETAIL, viewer, id, viewer, viewer).stream().findFirst()
                 .orElseThrow(() -> new BusinessException(SEALED_NOT_FOUND));
     }
 
-    List<SealedGift> list(long viewer, boolean sent, Instant before, Long beforeId, int limit) {
+    List<GiftSummaryResponse> list(long viewer, boolean sent, Instant before, Long beforeId, int limit) {
         String role = sent ? "sender_id" : "recipient_id";
-        String query = METADATA + ", NULL AS visible_content FROM sealed_gifts WHERE " + role + " = ?";
+        String query = METADATA + " FROM sealed_gifts WHERE " + role + " = ?";
         String order = " ORDER BY created_at DESC, id DESC LIMIT ?";
-        if (before == null) return db.query(query + order, ROW, viewer, limit);
+        if (before == null) return db.query(query + order, SUMMARY, viewer, limit);
         return db.query(query + " AND (created_at, id) < (?, ?)" + order,
-                ROW, viewer, Timestamp.from(before), beforeId, limit);
+                SUMMARY, viewer, Timestamp.from(before), beforeId, limit);
     }
 }

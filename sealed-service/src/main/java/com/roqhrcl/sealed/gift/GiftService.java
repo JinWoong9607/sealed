@@ -30,7 +30,7 @@ public class GiftService {
     }
 
     @Transactional
-    public SealedGift schedule(long sender, String key, ScheduleGift request) {
+    public GiftDetailResponse schedule(long sender, String key, ScheduleGift request) {
         request.validate(key);
         String hash = fingerprint(request);
         var inserted = gifts.insert(sender, key, hash, request);
@@ -68,11 +68,12 @@ public class GiftService {
         outbox.write(SEALED_EVENTS, EventEnvelope.of(type, 1, Long.toString(id), Map.of("giftId", id)));
     }
 
-    public SealedGift detail(long viewer, long id) {
+    @Transactional
+    public GiftDetailResponse detail(long viewer, long id) {
         return gifts.detail(id, viewer);
     }
 
-    public List<SealedGift> list(long viewer, boolean sent, Instant before, Long beforeId, int limit) {
+    public List<GiftSummaryResponse> list(long viewer, boolean sent, Instant before, Long beforeId, int limit) {
         if ((before == null) != (beforeId == null) || limit < 1 || limit > 100
                 || (before != null && (beforeId < 1 || before.isBefore(Instant.EPOCH)
                     || before.getEpochSecond() > 253402300799L))) {

@@ -5,6 +5,14 @@ import com.roqhrcl.sealed.gift.*;
 import java.time.Instant;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.mock.web.MockHttpServletResponse;
+import tools.jackson.databind.json.JsonMapper;
+import static org.awaitility.Awaitility.await;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -175,5 +183,87 @@ class GiftApiTest {
         });
         assertThat(db.queryForObject("SELECT count(*) FROM outbox", Integer.class)).isZero();
         assertThat(db.queryForObject("SELECT count(*) FROM sealed_gifts", Integer.class)).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recipientWaitsForCancelOutcomePastDeadline(boolean rollback) throws Exception {
+        long id = service.schedule(7, "pending", request).id();
+        db.update("UPDATE sealed_gifts SET reveal_at = clock_timestamp() + interval '1 second'");
+        var pending = tx.execute(status -> {
+            service.cancel(7, id);
+            db.execute("SELECT pg_sleep(1.1)");
+            int writer = db.queryForObject("SELECT pg_backend_pid()", Integer.class);
+            var read = CompletableFuture.supplyAsync(() -> service.detail(8, id));
+            // Observe an actual lock wait, not merely a reader that has not started yet.
+            await().atMost(5, TimeUnit.SECONDS).until(() -> db.queryForObject("""
+                    SELECT EXISTS (SELECT FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))
+                    """, Boolean.class, writer));
+            assertThat(read).isNotDone();
+            if (rollback) status.setRollbackOnly();
+            return read;
+        });
+        var result = pending.get(5, TimeUnit.SECONDS);
+        assertThat(result.status().name()).isEqualTo(rollback ? "REVEALED" : "CANCELED");
+        assertThat(result.content()).isEqualTo(rollback ? "hidden" : null);
+        assertThat(db.queryForObject("SELECT count(*) FROM outbox WHERE event_type='SealedGiftCanceled'",
+                Integer.class)).isEqualTo(rollback ? 0 : 1);
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void databaseErrorDoesNotLogBody(CapturedOutput logs) throws Exception {
+        db.execute("ALTER TABLE sealed_gifts ADD CONSTRAINT test_failure CHECK (recipient_id <> 8)");
+        try {
+            String marker = "gift-private-marker";
+            var response = reserve("db-failure", marker);
+            assertThat(response.getStatus()).isEqualTo(500);
+            String body = response.getContentAsString();
+            assertThat(body).contains("DATABASE_ERROR").doesNotContain(marker, "test_failure");
+            String trace = JsonMapper.builder().build().readTree(body).get("traceId").asString();
+            assertThat(logs.getAll()).contains("traceId=" + trace, "sqlState=23514", "constraint=test_failure")
+                    .doesNotContain(marker, "Failing row contains");
+        } finally {
+            db.execute("ALTER TABLE sealed_gifts DROP CONSTRAINT test_failure");
+        }
+    }
+
+    private MockHttpServletResponse reserve(String key, String body) throws Exception {
+        return mvc.perform(post(API).with(jwt().jwt(j -> j.subject("7"))).header("Idempotency-Key", key)
+                .contentType("application/json").content("""
+                        {"recipientId":8,"title":"test","content":"%s","revealAt":"2099-01-01T00:00:00Z"}
+                        """.formatted(body))).andReturn().getResponse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrentPostsCreateOnlyOneGiftAndEvent(boolean different) throws Exception {
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var start = new CyclicBarrier(2);
+            var a = workers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return reserve("race", "first");
+            });
+            var b = workers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return reserve("race", different ? "second" : "first");
+            });
+            var left = a.get(10, TimeUnit.SECONDS);
+            var right = b.get(10, TimeUnit.SECONDS);
+            assertThat(java.util.List.of(left.getStatus(), right.getStatus()))
+                    .containsExactlyInAnyOrder(201, different ? 409 : 201);
+            if (different) {
+                var conflict = left.getStatus() == 409 ? left : right;
+                assertThat(conflict.getContentAsString()).contains("IDEMPOTENCY_KEY_CONFLICT");
+            } else {
+                assertThat(left.getContentAsString()).isEqualTo(right.getContentAsString());
+            }
+            assertThat(db.queryForObject("SELECT count(*) FROM sealed_gifts", Integer.class)).isOne();
+            assertThat(db.queryForList("SELECT event_type FROM outbox", String.class))
+                    .containsExactly("SealedGiftScheduled");
+        } finally {
+            workers.shutdownNow();
+        }
     }
 }
