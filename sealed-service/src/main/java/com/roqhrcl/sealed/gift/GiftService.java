@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
-import static com.roqhrcl.sealed.config.KafkaTopicConfig.SEALED_EVENTS;
+import static com.roqhrcl.common.kafka.SealedTopics.SEALED_EVENTS;
 import static com.roqhrcl.sealed.error.SealedErrorCode.*;
 
 @Service

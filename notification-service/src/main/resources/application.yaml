@@ -1,0 +1,33 @@
+server:
+  port: 8083
+
+spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+  application:
+    name: notification
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:5432/notify_db
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    consumer:
+      auto-offset-reset: earliest
+
+
+auth:
+  jwks-uri: ${JWKS_URI:http://localhost:8082/.well-known/jwks.json}
+
+# Hibernate may log the driver's failing row before the exception reaches MVC.
+logging:
+  level:
+    org.hibernate.orm.jdbc.error: "OFF"
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
+    org.hibernate.orm.jdbc.bind: "OFF"
+    org.springframework.jdbc.core.StatementCreatorUtils: "OFF"

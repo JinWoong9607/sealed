@@ -19,9 +19,11 @@ public class KafkaErrorHandlingAutoConfiguration {
     @ConditionalOnMissingBean(CommonErrorHandler.class)
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafkaTemplate) {
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(kafkaTemplate);
+        recoverer.setFailIfSendResultIsError(true);
+        recoverer.setThrowIfNoDestinationReturned(true);
         DefaultErrorHandler errorHandler = new DefaultErrorHandler(recoverer, new FixedBackOff(1000L, 2L));
 
-        errorHandler.addNotRetryableExceptions(JacksonException.class);
+        errorHandler.addNotRetryableExceptions(JacksonException.class, InvalidEventException.class);
 
         return errorHandler;
     }
