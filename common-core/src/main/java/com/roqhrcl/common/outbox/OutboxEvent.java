@@ -32,6 +32,11 @@ public class OutboxEvent {
 
     @Column(nullable = false)
     private Instant occurredAt;
+    @Column(length = 20)
+    @Enumerated(EnumType.STRING)
+    private OutboxStatus status = OutboxStatus.PENDING;
+    private Instant nextAttemptAt;
+    private long aggregateSequence;
 
     private Instant publishedAt;
 
@@ -56,13 +61,15 @@ public class OutboxEvent {
     }
 
     public OutboxEvent(UUID eventId, String aggregateId, String eventType,
-                       String topic, String payload, Instant occurredAt) {
+                       String topic, String payload, Instant occurredAt, long sequence) {
         this.eventId = eventId;
         this.aggregateId = aggregateId;
         this.eventType = eventType;
         this.topic = topic;
         this.payload = payload;
         this.occurredAt = occurredAt;
+        this.nextAttemptAt = occurredAt;
+        this.aggregateSequence = sequence;
     }
 
     public Long getId() { return id; }
