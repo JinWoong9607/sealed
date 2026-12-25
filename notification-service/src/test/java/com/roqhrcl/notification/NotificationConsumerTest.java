@@ -137,4 +137,26 @@ class NotificationConsumerTest {
         }
         delivered(41);
     }
+
+    @Test
+    void manualReplayPreservesSingleReadNotification() throws Exception {
+        String reveal = event(91);
+        send(91, reveal);
+        delivered(91);
+        db.update("UPDATE notifications SET read_at=clock_timestamp() WHERE gift_id=91");
+        // Scheduled was quarantined. Manual replay must not undo the read or duplicate delivery.
+        send(91, json.writeValueAsString(EventEnvelope.of("SealedGiftScheduled", 1, "91", Map.of("giftId",91))));
+        send(91, reveal);
+        send(91, event(91));
+        send(92, event(92));
+        delivered(92);
+        assertThat(count(91)).isOne();
+        assertThat(db.queryForObject("SELECT read_at IS NOT NULL FROM notifications WHERE gift_id=91", Boolean.class)).isTrue();
+    }
+
+    @Test
+    void listingAndUnreadIndexesAreMigrated() {
+        assertThat(db.queryForList("SELECT indexname FROM pg_indexes WHERE tablename='notifications'", String.class))
+                .contains("notifications_recipient_id_desc", "notifications_unread_recipient");
+    }
 }
