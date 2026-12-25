@@ -18,7 +18,7 @@ public class OutboxRelay {
     private static final String SELECT_UNPUBLISHED = """
              SELECT * FROM outbox
              WHERE published_at IS NULL
-             ORDER BY id
+             ORDER BY COALESCE(last_failed_at, occurred_at), id
              LIMIT :limit
              FOR UPDATE SKIP LOCKED
              """;
@@ -43,19 +43,23 @@ public class OutboxRelay {
                     .getResultList();
 
             for (OutboxEvent event : events) {
-                try {
-                    kafkaTemplate.send(event.getTopic(), event.getAggregateId(), event.getPayload())
-                            .get(10, TimeUnit.SECONDS);
-                    event.markPublished(Instant.now());
-                } catch (Exception e) {
-                    if (e instanceof InterruptedException) {
-                        Thread.currentThread().interrupt();
-                    }
-                    event.markFailed(e.toString());
-                    log.warn("Failed to publish outbox event {}", event.getEventId(), e);
-                    break;
-                }
+                if (Thread.currentThread().isInterrupted()) break;
+                publish(event);
             }
         });
+    }
+
+    private void publish(OutboxEvent event) {
+        try {
+            kafkaTemplate.send(event.getTopic(), event.getAggregateId(), event.getPayload())
+                    .get(10, TimeUnit.SECONDS);
+            event.markPublished(Instant.now());
+        } catch (Exception error) {
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            Throwable cause = error.getCause() == null ? error : error.getCause();
+            event.markFailed(cause.getClass().getSimpleName());
+            log.warn("Outbox send failed eventId={} attempts={} cause={}",
+                    event.getEventId(), event.getAttempts(), event.getLastError());
+        }
     }
 }
