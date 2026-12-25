@@ -1,0 +1,42 @@
+package com.roqhrcl.gateway;
+
+import com.roqhrcl.common.security.AccessTokens;
+import java.nio.charset.StandardCharsets;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.*;
+import org.springframework.http.*;
+import org.springframework.security.config.web.server.ServerHttpSecurity;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.web.server.*;
+import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
+import reactor.core.publisher.Mono;
+
+@Configuration
+class GatewaySecurity {
+    @Bean
+    ReactiveJwtDecoder decoder(@Value("${auth.jwks-uri}") String uri) {
+        var decoder = NimbusReactiveJwtDecoder.withJwkSetUri(uri).build();
+        decoder.setJwtValidator(AccessTokens.validator());
+        return decoder;
+    }
+
+    @Bean
+    SecurityWebFilterChain security(ServerHttpSecurity http) {
+        ServerAuthenticationEntryPoint unauthorized = (exchange, error) -> {
+            var response = exchange.getResponse();
+            response.setStatusCode(HttpStatus.UNAUTHORIZED);
+            response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            response.getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);
+            var bytes = AccessTokens.UNAUTHORIZED.getBytes(StandardCharsets.UTF_8);
+            return response.writeWith(Mono.just(response.bufferFactory().wrap(bytes)));
+        };
+        return http.csrf(csrf -> csrf.disable())
+                .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
+                .requestCache(cache -> cache.disable())
+                .authorizeExchange(routes -> routes.anyExchange().authenticated())
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized))
+                .oauth2ResourceServer(oauth -> oauth.authenticationEntryPoint(unauthorized)
+                        .jwt(jwt -> {}))
+                .build();
+    }
+}
