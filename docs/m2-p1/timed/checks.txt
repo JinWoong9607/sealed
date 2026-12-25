@@ -1,0 +1,8 @@
+HTTP requests 42064
+PASS all 8 APIs complete without unexpected status
+PASS one notification despite replay
+PASS no missing or foreign event IDs
+PASS no producer payload log
+PASS permanent failure isolated on first attempt
+PASS reveal recorded before first ACK timeout
+PASS no outage transaction sampled

@@ -5,7 +5,7 @@ import {Trend, Rate} from 'k6/metrics';
 const names = ['create','detail','sent','received','cancel','list','unread','read'];
 const latency = names.map(n => new Trend(n+'_ms',true));
 const errors = names.map(n => new Rate(n+'_errors'));
-export const options = {vus:Number(__ENV.VUS), duration:__ENV.DURATION,
+export const options = {vus:Number(__ENV.VUS), ...(__ENV.FIXED === 'yes' ? {iterations:({2:146,4:1033,12:3071})[__ENV.VUS]} : {duration:__ENV.DURATION}),
     summaryTrendStats:['med','p(95)','p(99)','max','count']};
 const gifts='http://127.0.0.1:18080/api/sealeds', notices='http://127.0.0.1:18080/api/notifications';
 export default function () {
@@ -33,7 +33,7 @@ export default function () {
 }
 export function handleSummary(data) {
     const seconds=data.state.testRunDurationMs/1000;
-    const metrics={seconds, vus:Number(__ENV.VUS), duration:__ENV.DURATION};
+    const metrics={seconds, vus:Number(__ENV.VUS), duration:__ENV.FIXED === 'yes' ? 'fixed iterations':__ENV.DURATION};
     names.forEach(n=>{
         const t=data.metrics[n+'_ms'].values;
         metrics[n]={...t,tps:t.count/seconds,errorRate:data.metrics[n+'_errors'].values.rate};
