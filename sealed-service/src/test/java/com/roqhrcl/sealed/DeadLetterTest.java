@@ -2,7 +2,7 @@ package com.roqhrcl.sealed;
 
 import com.roqhrcl.common.event.EventEnvelope;
 import com.roqhrcl.common.idempotency.ProcessedEventRecorder;
-import com.roqhrcl.sealed.config.KafkaTopicConfig;
+import static com.roqhrcl.sealed.TestcontainersConfiguration.DLT_SOURCE;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.awaitility.Awaitility.await;
 
-@SpringBootTest(properties = "outbox.relay.enabled=false")
+@SpringBootTest(properties = {"outbox.relay.enabled=false", "reveal.enabled=false"})
 @Import(TestcontainersConfiguration.class)
 public class DeadLetterTest {
 
@@ -50,8 +50,8 @@ public class DeadLetterTest {
     void brokenMessageGoesToDltAndNextMessageIsStillHandled() {
         EventEnvelope<Map<String, String>> good = EventEnvelope.of("SealedCreated", 1, "sealed-42", Map.of("sealedId", "sealed-42"));
 
-        kafkaTemplate.send(KafkaTopicConfig.SEALED_EVENTS, "sealed-42", BROKEN_PAYLOAD);
-        kafkaTemplate.send(KafkaTopicConfig.SEALED_EVENTS, "sealed-42", jsonMapper.writeValueAsString(good));
+        kafkaTemplate.send(DLT_SOURCE, "sealed-42", BROKEN_PAYLOAD);
+        kafkaTemplate.send(DLT_SOURCE, "sealed-42", jsonMapper.writeValueAsString(good));
 
         await().atMost(Duration.ofSeconds(20))
                 .untilAsserted(() ->
@@ -61,9 +61,9 @@ public class DeadLetterTest {
 
         overrides.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         try (Consumer<String, String> consumer = consumerFactory.createConsumer("dlt-reader", null , null, overrides)) {
-            consumer.subscribe(List.of(KafkaTopicConfig.SEALED_EVENTS_DLT));
+            consumer.subscribe(List.of(DLT_SOURCE + "-dlt"));
 
-            ConsumerRecord<String, String> record = KafkaTestUtils.getSingleRecord(consumer, KafkaTopicConfig.SEALED_EVENTS_DLT, Duration.ofSeconds(10));
+            ConsumerRecord<String, String> record = KafkaTestUtils.getSingleRecord(consumer, DLT_SOURCE + "-dlt", Duration.ofSeconds(10));
 
             assertThat(record.key()).isEqualTo("sealed-42");
             assertThat(record.value()).isEqualTo(BROKEN_PAYLOAD);
@@ -88,7 +88,7 @@ public class DeadLetterTest {
             this.jsonMapper = jsonMapper;
         }
 
-        @KafkaListener(topics = KafkaTopicConfig.SEALED_EVENTS, groupId = "dead-letter-test")
+        @KafkaListener(topics = DLT_SOURCE, groupId = "dead-letter-test")
         @Transactional
         public void onMessage(String payload) {
             EventEnvelope<?> envelope =

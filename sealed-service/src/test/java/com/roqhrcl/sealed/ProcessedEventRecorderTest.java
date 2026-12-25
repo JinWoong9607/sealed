@@ -15,7 +15,7 @@ import java.util.UUID;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 
-@SpringBootTest(properties = "outbox.relay.enabled=false")
+@SpringBootTest(properties = {"outbox.relay.enabled=false", "reveal.enabled=false"})
 @Import(TestcontainersConfiguration.class)
 public class ProcessedEventRecorderTest {
 
