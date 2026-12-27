@@ -1,0 +1,76 @@
+four jars started, JWKS served, direct and gateway unauthenticated 401
+redis PONG
+notification True foreign list [] foreign patch 404
+concurrent [204, 204]
+repeat 204 True
+load 2 0 0|0|0
+load 4 0 0|0|0
+load 12 0 4685|0|0
+gifts 5259|5258
+drain 2376|0|0
+drained 10518|10518|1
+reads 5259
+broker PARTITION  LEADER  EPOCH  REPLICAS  LOG-START-OFFSET  HIGH-WATERMARK
+0          0       1      [0]       0                 1852
+1          0       1      [0]       0                 1672
+2          0       1      [0]       0                 1710
+3          0       1      [0]       0                 1830
+4          0       1      [0]       0                 1754
+5          0       1      [0]       0                 1700
+baseline 0|0|0
+settings 16 no
+2.18 1|0|0 0
+idle_outbox_seconds 0
+idle_outbox_seconds 0
+idle_outbox_seconds 0
+idle_outbox_seconds 0
+idle_outbox_seconds 0
+idle_outbox_seconds 0
+idle_outbox_seconds 0
+idle_outbox_seconds 0
+idle_outbox_seconds 0
+idle_outbox_seconds 0
+12.04 2|1|1 1
+15.22 2|1|1 1
+resumed
+15.39 1|0|0 1
+16.59 0|0|0 1
+after SealedGiftScheduled|2|t
+SealedGiftRevealed|1|t 1
+topic PARTITION  LEADER  EPOCH  REPLICAS  LOG-START-OFFSET  HIGH-WATERMARK
+0          0       1      [0]       0                 1855
+1          0       1      [0]       0                 1672
+2          0       1      [0]       0                 1710
+3          0       1      [0]       0                 1830
+4          0       1      [0]       0                 1754
+5          0       1      [0]       0                 1700
+db 10520
+db ids, records, unique, missing, extra, repeated, outage ID copies 10520 10521 10520 0 0 1 2
+payload markers 0
+end delay,p95,max seconds 00:00:17.927043|26.50535675|27.669744
+valid [200, 200, 200]
+missing kid [401, 401, 401]
+warm [200, 200, 200]
+auth stopped cache [200, 200, 200]
+auth stopped unknown [503, 503, 503]
+auth stopped cache after miss [200, 200, 200]
+gateway marker matches 0 errors 0
+auth-service marker matches 0 errors 0
+sealed-service marker matches 0 errors 0
+notification-service marker matches 0 errors 0
+receipts, notifications, owner 2|1|8
+receipts, notifications, owner 3|1|8
+receipts, notifications, owner 3|1|8
+receipts, notifications, owner 4|2|8
+recipients 8
+9
+poison,good invalid topic|1|f|InvalidTopicException
+audit-good|1|t|
+poison,good invalid topic|1|f|InvalidTopicException
+audit-good|1|t|
+poison,good invalid topic|1|f|InvalidTopicException
+audit-good|1|t|
+poison,good invalid topic|1|f|InvalidTopicException
+audit-good|1|t|
+producer log copies 0 fields []
+stall 0.278
