@@ -15,4 +15,17 @@ class PaymentStatusTest {
         assertThat(PaymentStatus.values()).filteredOn(PaymentStatus.UNKNOWN::canTransitionTo)
                 .containsExactlyInAnyOrder(PaymentStatus.FAILED, PaymentStatus.PAID, PaymentStatus.REFUND_PENDING);
     }
+
+    @Test
+    void approvalCanRequireImmediateCompensationAndRefundIsFinal() {
+        assertThat(PaymentStatus.values()).filteredOn(PaymentStatus.PROCESSING::canTransitionTo)
+                .containsExactlyInAnyOrder(PaymentStatus.UNKNOWN, PaymentStatus.FAILED,
+                        PaymentStatus.PAID, PaymentStatus.REFUND_PENDING);
+        assertThat(PaymentStatus.values()).filteredOn(PaymentStatus.PAID::canTransitionTo)
+                .containsExactly(PaymentStatus.REFUND_PENDING);
+        assertThat(PaymentStatus.values()).filteredOn(PaymentStatus.REFUND_PENDING::canTransitionTo)
+                .containsExactly(PaymentStatus.REFUNDED);
+        assertThat(PaymentStatus.values()).noneMatch(PaymentStatus.REFUNDED::canTransitionTo)
+                .noneMatch(PaymentStatus.FAILED::canTransitionTo);
+    }
 }
