@@ -50,6 +50,8 @@ public class OutboxWriterTest {
         String sealedId = jdbcTemplate.queryForObject(
                 "SELECT payload -> 'payload' ->> 'sealedId' FROM outbox", String.class);
         assertThat(sealedId).isEqualTo("sealed-42");
+        assertThat(row.get("status")).isEqualTo("PENDING");
+        assertThat(row.get("next_attempt_at")).isEqualTo(row.get("occurred_at"));
     }
 
     @Test

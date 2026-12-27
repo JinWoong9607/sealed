@@ -1,0 +1,57 @@
+CREATE TABLE
+INSERT 0 100000
+ANALYZE
+                                                                        QUERY PLAN
+----------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.29..4.49 rows=20 width=51) (actual time=8.213..8.222 rows=20 loops=1)
+   Buffers: local hit=785 read=490 written=490
+   ->  Index Scan Backward using notifications_pkey on notifications  (cost=0.29..4173.29 rows=19903 width=51) (actual time=8.212..8.219 rows=20 loops=1)
+         Filter: (recipient_id = 8)
+         Rows Removed by Filter: 80000
+         Buffers: local hit=785 read=490 written=490
+ Planning:
+   Buffers: shared hit=61, local read=4 written=4
+ Planning Time: 0.577 ms
+ Execution Time: 8.238 ms
+(10 rows)
+
+                                                                          QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=0.58..170.74 rows=4 width=51) (actual time=6.833..6.852 rows=20 loops=1)
+   Buffers: local hit=965 read=370 written=188
+   ->  Limit  (cost=0.29..4.49 rows=20 width=8) (actual time=6.814..6.818 rows=20 loops=1)
+         Buffers: local hit=905 read=370 written=188
+         ->  Index Scan Backward using notifications_pkey on notifications  (cost=0.29..4173.29 rows=19903 width=8) (actual time=6.814..6.816 rows=20 loops=1)
+               Filter: (recipient_id = 8)
+               Rows Removed by Filter: 80000
+               Buffers: local hit=905 read=370 written=188
+   ->  Index Scan using notifications_pkey on notifications n  (cost=0.29..8.31 rows=1 width=51) (actual time=0.001..0.001 rows=1 loops=20)
+         Index Cond: (id = notifications.id)
+         Filter: (recipient_id = 8)
+         Buffers: local hit=60
+ Planning:
+   Buffers: shared hit=15, local hit=4 read=2 written=2
+ Planning Time: 0.339 ms
+ Execution Time: 6.876 ms
+(16 rows)
+
+VACUUM
+                                                                               QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=0.71..167.47 rows=4 width=51) (actual time=0.054..0.074 rows=20 loops=1)
+   Buffers: shared hit=3, local hit=58 read=6
+   ->  Limit  (cost=0.42..1.22 rows=20 width=8) (actual time=0.037..0.040 rows=20 loops=1)
+         Buffers: shared hit=3, local hit=1 read=3
+         ->  Index Only Scan using notifications_recipient_id_id_idx on notifications  (cost=0.42..808.34 rows=20110 width=8) (actual time=0.036..0.037 rows=20 loops=1)
+               Index Cond: (recipient_id = 8)
+               Heap Fetches: 0
+               Buffers: shared hit=3, local hit=1 read=3
+   ->  Index Scan using notifications_pkey on notifications n  (cost=0.29..8.31 rows=1 width=51) (actual time=0.001..0.001 rows=1 loops=20)
+         Index Cond: (id = notifications.id)
+         Filter: (recipient_id = 8)
+         Buffers: local hit=57 read=3
+ Planning:
+   Buffers: shared hit=28, local hit=4 read=3
+ Planning Time: 0.462 ms
+ Execution Time: 0.093 ms
+(16 rows)

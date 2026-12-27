@@ -1,0 +1,14 @@
+overlapping holders 8
+Limit  (cost=0.29..28.98 rows=100 width=30) (actual time=0.876..0.930 rows=100 loops=1)
+  Buffers: shared hit=917
+  ->  LockRows  (cost=0.29..2827.62 rows=9853 width=30) (actual time=0.875..0.924 rows=100 loops=1)
+        Buffers: shared hit=917
+        ->  Index Scan using sealed_pending_reveal on sealed_gifts  (cost=0.29..2729.09 rows=9853 width=30) (actual time=0.020..0.195 rows=900 loops=1)
+              Index Cond: (reveal_at <= statement_timestamp())
+              Filter: ((canceled_at IS NULL) AND (reveal_event_recorded_at IS NULL))
+              Buffers: shared hit=17
+Planning:
+  Buffers: shared hit=169
+Planning Time: 0.664 ms
+Execution Time: 0.960 ms
+claim sizes [100, 100, 100, 100, 100, 100, 100, 100] unique 800

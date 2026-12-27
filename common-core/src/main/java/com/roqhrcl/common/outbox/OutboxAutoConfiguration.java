@@ -1,7 +1,11 @@
 package com.roqhrcl.common.outbox;
 
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import jakarta.persistence.EntityManager;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -29,12 +33,29 @@ public class OutboxAutoConfiguration {
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "org.springframework.kafka.core.KafkaTemplate")
     @ConditionalOnBooleanProperty(name = "outbox.relay.enabled", matchIfMissing = true)
+    @EnableConfigurationProperties(RelaySettings.class)
     @EnableScheduling
     static class RelayConfiguration {
         @Bean
+        ThreadPoolTaskScheduler relayScheduler() {
+            return new ThreadPoolTaskScheduler();
+        }
+
+        @Bean
+        ThreadPoolTaskExecutor relaySendExecutor(RelaySettings settings) {
+            var executor = new ThreadPoolTaskExecutor();
+            executor.setCorePoolSize(settings.maxInFlight());
+            executor.setMaxPoolSize(settings.maxInFlight());
+            executor.setQueueCapacity(settings.maxInFlight());
+            return executor;
+        }
+
+        @Bean
         @ConditionalOnMissingBean
-        OutboxRelay outboxRelay(EntityManager entityManager, KafkaTemplate<String, String> kafkaTemplate, TransactionTemplate transactionTemplate, @Value("${outbox.relay.batch-size:100}") int batchSize) {
-            return new OutboxRelay(entityManager, kafkaTemplate, transactionTemplate, batchSize);
+        OutboxRelay outboxRelay(JdbcTemplate db, KafkaTemplate<String, String> kafkaTemplate,
+                                TransactionTemplate transactionTemplate, RelaySettings settings,
+                                @Qualifier("relaySendExecutor") ThreadPoolTaskExecutor executor) {
+            return new OutboxRelay(db, kafkaTemplate, transactionTemplate, settings, executor);
         }
     }
 }

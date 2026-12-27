@@ -40,7 +40,7 @@ public class RevealWorker implements Runnable {
 
     // Recheck eligibility under the lock and roll back the entire batch on any mismatch.
     private void record(SealedGiftRevealed gift) {
-        outbox.write(SealedTopics.SEALED_EVENTS, gift.envelope());
+        outbox.write(SealedTopics.SEALED_EVENTS, gift.envelope(), 2);
         int updated = db.update("""
                 UPDATE sealed_gifts SET reveal_event_recorded_at = clock_timestamp()
                 WHERE id = ? AND canceled_at IS NULL AND reveal_event_recorded_at IS NULL

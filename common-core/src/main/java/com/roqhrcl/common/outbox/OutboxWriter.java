@@ -17,6 +17,11 @@ public class OutboxWriter {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void write(String topic, EventEnvelope<?> envelope) {
+        write(topic, envelope, 1);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void write(String topic, EventEnvelope<?> envelope, long sequence) {
         String payload = jsonMapper.writeValueAsString(envelope);
         OutboxEvent event = new OutboxEvent(
                 envelope.eventId(),
@@ -24,7 +29,7 @@ public class OutboxWriter {
                 envelope.eventType(),
                 topic,
                 payload,
-                envelope.occurredAt());
+                envelope.occurredAt(), sequence);
         entityManager.persist(event);
     }
 }
