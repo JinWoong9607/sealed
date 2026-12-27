@@ -1,0 +1,10 @@
+four jars started, JWKS served, direct and gateway unauthenticated 401
+redis PONG
+scheduled 1
+notification True foreign list [] foreign patch 404
+concurrent [204, 204]
+repeat 204 True
+load 2 0 21|0|0
+load 4 0 731|0|0
+load 12 0 5173|0|0
+gifts 4251|4250
