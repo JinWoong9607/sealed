@@ -29,7 +29,7 @@ public class RevealWorker implements Runnable {
         tx.executeWithoutResult(status -> {
             var gifts = db.query("""
                     SELECT id, recipient_id, reveal_at FROM sealed_gifts
-                    WHERE canceled_at IS NULL AND reveal_event_recorded_at IS NULL
+                    WHERE NOT payment_pending AND canceled_at IS NULL AND reveal_event_recorded_at IS NULL
                       AND reveal_at <= statement_timestamp()
                     ORDER BY reveal_at, id LIMIT ? FOR UPDATE SKIP LOCKED
                     """, (rs, n) -> new SealedGiftRevealed(rs.getLong("id"), rs.getLong("recipient_id"),
@@ -43,7 +43,7 @@ public class RevealWorker implements Runnable {
         outbox.write(SealedTopics.SEALED_EVENTS, gift.envelope(), 2);
         int updated = db.update("""
                 UPDATE sealed_gifts SET reveal_event_recorded_at = clock_timestamp()
-                WHERE id = ? AND canceled_at IS NULL AND reveal_event_recorded_at IS NULL
+                WHERE id = ? AND NOT payment_pending AND canceled_at IS NULL AND reveal_event_recorded_at IS NULL
                   AND reveal_at <= statement_timestamp()
                 """, gift.giftId());
         if (updated != 1) throw new IllegalStateException("Lost reveal eligibility");

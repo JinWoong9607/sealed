@@ -36,7 +36,6 @@ public class GiftService {
         var inserted = gifts.insert(sender, key, hash, request);
         if (inserted.isPresent()) {
             long id = inserted.get();
-            emit("SealedGiftScheduled", id, 1);
             return gifts.detail(id, sender);
         }
         // A separate statement sees the concurrent winner under READ COMMITTED.
@@ -58,7 +57,7 @@ public class GiftService {
     @Transactional
     public void cancel(long sender, long id) {
         if (gifts.cancel(id, sender)) {
-            emit("SealedGiftCanceled", id, 2);
+            if (gifts.cancelReservation(id)) emit("SealedGiftCanceled", id, 2);
         } else if (!gifts.alreadyCanceled(id, sender)) {
             throw new BusinessException(SEALED_ALREADY_REVEALED);
         }

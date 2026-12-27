@@ -4,6 +4,10 @@ import com.roqhrcl.common.error.ErrorCode;
 
 public enum SealedErrorCode implements ErrorCode {
 
+    INVALID_PAYMENT(400, "결제 요청을 확인하세요"),
+    PAYMENT_CONFLICT(409, "결제 가능한 상태가 아닙니다"),
+    PAYMENT_NOT_FOUND(404, "결제를 찾을 수 없습니다"),
+    PAYMENT_UNAVAILABLE(503, "결제 금액이 설정되지 않았습니다"),
     INVALID_GIFT(400, "선물 요청을 확인하세요"),
     INVALID_REVEAL_TIME(400, "미래의 공개 시각을 지정하세요"),
     IDEMPOTENCY_KEY_CONFLICT(409, "다른 예약에 사용된 키입니다"),
