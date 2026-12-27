@@ -1,65 +1,46 @@
 package com.roqhrcl.common.outbox;
 
-import jakarta.persistence.EntityManager;
-import org.slf4j.Logger;
+import java.util.concurrent.*;
+
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.time.Instant;
-import java.util.List;
-import java.util.concurrent.TimeUnit;
-
 public class OutboxRelay {
+    private final DeliveryStore store;
+    private final KafkaTemplate<String,String> kafka;
+    private final int batch;
+    private final RetryPolicy retry;
 
-    private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
-
-    private static final String SELECT_UNPUBLISHED = """
-             SELECT * FROM outbox
-             WHERE published_at IS NULL
-             ORDER BY COALESCE(last_failed_at, occurred_at), id
-             LIMIT :limit
-             FOR UPDATE SKIP LOCKED
-             """;
-
-    private final EntityManager entityManager;
-    private final KafkaTemplate<String, String> kafkaTemplate;
-    private final TransactionTemplate transactionTemplate;
-    private final int batchSize;
-    public OutboxRelay(EntityManager entityManager, KafkaTemplate<String, String> kafkaTemplate, TransactionTemplate transactionTemplate, int batchSize) {
-        this.entityManager = entityManager;
-        this.kafkaTemplate = kafkaTemplate;
-        this.transactionTemplate = transactionTemplate;
-        this.batchSize = batchSize;
+    public OutboxRelay(JdbcTemplate db, KafkaTemplate<String,String> kafka, TransactionTemplate tx, RelaySettings settings) {
+        this.store = new DeliveryStore(db,tx,settings.leaseMs());
+        this.kafka = kafka;
+        this.batch = settings.batchSize();
+        retry = new RetryPolicy(settings.retryInitialMs(), settings.retryMaxMs());
     }
 
     @Scheduled(scheduler = "relayScheduler", fixedDelayString = "${outbox.relay.fixed-delay:1000}")
     public void relay() {
-        transactionTemplate.executeWithoutResult(status -> {
-            @SuppressWarnings("unchecked")
-            List<OutboxEvent> events = entityManager.createNativeQuery(SELECT_UNPUBLISHED, OutboxEvent.class)
-                    .setParameter("limit", batchSize)
-                    .getResultList();
-
-            for (OutboxEvent event : events) {
-                if (Thread.currentThread().isInterrupted()) break;
-                publish(event);
+        for (var claim : store.claim(batch)) {
+            try {
+                kafka.send(claim.topic(),claim.key(),claim.body()).get(10,TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception failure) {
+                failed(claim,failure);
+                continue;
             }
-        });
+            store.finish(claim,OutboxStatus.PUBLISHED,null,0);
+        }
     }
 
-    private void publish(OutboxEvent event) {
-        try {
-            kafkaTemplate.send(event.getTopic(), event.getAggregateId(), event.getPayload())
-                    .get(10, TimeUnit.SECONDS);
-            event.markPublished(Instant.now());
-        } catch (Exception error) {
-            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-            Throwable cause = error.getCause() == null ? error : error.getCause();
-            event.markFailed(cause.getClass().getSimpleName());
-            log.warn("Outbox send failed attempts={} cause={}",
-                    event.getAttempts(), event.getLastError());
+    private void failed(DeliveryStore.Claim claim, Throwable cause) {
+        var decision = retry.classify(cause,claim.attempts());
+        if (store.finish(claim,decision.status(),decision.reason(),decision.delayMs())) {
+            LoggerFactory.getLogger(OutboxRelay.class).warn("OUTBOX_{} cause={}",decision.status(),decision.reason());
         }
     }
 }
