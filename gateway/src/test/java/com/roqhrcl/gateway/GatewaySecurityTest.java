@@ -45,6 +45,10 @@ class GatewaySecurityTest {
             String body = path.equals("/.well-known/jwks.json")
                     ? new JWKSet(key.toPublicJWK()).toString()
                     : path + " " + exchange.getRequestHeaders().getFirst("Authorization");
+            if (path.startsWith("/api/sealeds/7/")) {
+                body += " " + exchange.getRequestMethod() + " " + exchange.getRequestHeaders().getFirst("Admission-Token")
+                        + " " + exchange.getRequestHeaders().getFirst("Idempotency-Key");
+            }
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
@@ -87,6 +91,24 @@ class GatewaySecurityTest {
         var response = request(token);
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).isEqualTo("/api/sealeds Bearer " + token);
+    }
+
+    @Test
+    void routesQueueAndPaymentWithAdmissionHeaders() throws Exception {
+        String bearer = "Bearer " + sign("sealed-auth", "7", 300);
+        var client = HttpClient.newHttpClient();
+        for (String route : java.util.List.of("POST payment-queue", "GET payment-queue", "DELETE payment-queue",
+                "POST payments", "GET payments/retry")) {
+            String[] parts = route.split(" ");
+            String path = "/api/sealeds/7/" + parts[1];
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                    .method(parts[0], HttpRequest.BodyPublishers.noBody())
+                    .header("Authorization", bearer).header("Admission-Token", "ticket")
+                    .header("Idempotency-Key", "retry").build();
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body()).isEqualTo(path + " " + bearer + " " + parts[0] + " ticket retry");
+        }
     }
 
     @Test

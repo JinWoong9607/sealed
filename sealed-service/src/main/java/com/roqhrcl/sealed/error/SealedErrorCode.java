@@ -4,6 +4,9 @@ import com.roqhrcl.common.error.ErrorCode;
 
 public enum SealedErrorCode implements ErrorCode {
 
+    QUEUE_FULL(429, "결제 대기열이 가득 찼습니다"),
+    QUEUE_UNAVAILABLE(503, "결제 대기열을 이용할 수 없습니다"),
+    ADMISSION_REQUIRED(403, "유효한 결제 입장권이 필요합니다"),
     INVALID_PAYMENT(400, "결제 요청을 확인하세요"),
     PAYMENT_CONFLICT(409, "결제 가능한 상태가 아닙니다"),
     PAYMENT_NOT_FOUND(404, "결제를 찾을 수 없습니다"),

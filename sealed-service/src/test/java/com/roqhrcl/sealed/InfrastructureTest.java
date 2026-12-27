@@ -30,6 +30,22 @@ class InfrastructureTest {
     }
 
     @Test
+    void refundsHaveDedicatedThread() throws Exception {
+        var pools = context.getBeansOfType(TaskScheduler.class);
+        assertThat(pools).containsKeys("refundScheduler", "paymentScheduler");
+        for (var name : java.util.List.of("refund", "payment")) {
+            var method = context.getType(name + "Reconciler").getDeclaredMethod("poll");
+            assertThat(method.getAnnotation(Scheduled.class).scheduler()).isEqualTo(name + "Scheduler");
+        }
+        var refund = new java.util.concurrent.CompletableFuture<Thread>();
+        var payment = new java.util.concurrent.CompletableFuture<Thread>();
+        pools.get("refundScheduler").schedule(() -> refund.complete(Thread.currentThread()), java.time.Instant.now());
+        pools.get("paymentScheduler").schedule(() -> payment.complete(Thread.currentThread()), java.time.Instant.now());
+        assertThat(refund.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                .isNotSameAs(payment.get(5, java.util.concurrent.TimeUnit.SECONDS));
+    }
+
+    @Test
     void scheduledTasksUseIndependentPools() throws Exception {
         var pools = context.getBeansOfType(TaskScheduler.class);
         assertThat(pools).containsKeys("relayScheduler", "revealSchedulerPool");

@@ -47,6 +47,13 @@ class MockPgAdapter implements PaymentGateway {
     }
 
     @Override
+    public boolean refund(UUID id, long amount) {
+        if (lookup(id, amount) != PAID) return false;
+        db.update("INSERT INTO mock_pg_refunds(payment_id) VALUES (?) ON CONFLICT DO NOTHING", id);
+        return true;
+    }
+
+    @Override
     public PaymentStatus lookup(UUID id, long amount) {
         return db.query("SELECT amount,outcome FROM mock_pg_receipts WHERE payment_id=?", (r, i) -> {
             if (r.getLong(1) != amount) throw new IllegalArgumentException("PG amount mismatch");
