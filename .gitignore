@@ -43,6 +43,8 @@ application-local.yaml
 *.key
 
 ### 기타 ###
+node_modules/
+frontend/dist/
 *.log
 .DS_Store
 Thumbs.db
