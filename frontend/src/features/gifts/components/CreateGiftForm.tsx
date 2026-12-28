@@ -1,20 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { createUuid } from '@/lib/uuid';
 import { ApiError } from '@/types/api';
 import { createGift } from '../api/create-gift';
 import type { GiftDetail } from '../types';
 import { GiftStatusBadge } from './GiftStatusBadge';
-
-function createUuid(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-}
 
 function defaultRevealAtLocal(): string {
   const future = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -99,6 +89,7 @@ export function CreateGiftForm({ defaultRecipientId }: CreateGiftFormProps) {
       {created && (
         <div role="status" className="alert alert--success">
           선물 #{created.id}이(가) 생성되었습니다. 상태: <GiftStatusBadge status={created.status} />{' '}
+          <Link to={`/gifts/${created.id}`}>상세·결제하기</Link> ·{' '}
           <Link to="/gifts">선물함으로 이동</Link>
         </div>
       )}

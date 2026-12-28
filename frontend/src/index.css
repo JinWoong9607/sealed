@@ -350,3 +350,135 @@ body {
   color: var(--muted);
   font-size: 0.88rem;
 }
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.gift-link {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.gift-link:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.btn--danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: #a31d1d;
+}
+
+.alert--warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.badge--danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.unread-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.content-box {
+  background: #f9fafd;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.locked-box {
+  background: var(--neutral-bg);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.queue-box {
+  background: #f9fafd;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.queue-box__metric {
+  margin: 0;
+  font-weight: 600;
+}
+
+.payment-meta code {
+  font-size: 0.82rem;
+  background: var(--neutral-bg);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.timeline__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.timeline__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  margin-top: 6px;
+  flex-shrink: 0;
+  background: var(--border);
+}
+
+.timeline__item--done .timeline__dot {
+  background: var(--success);
+}
+
+.timeline__item--active .timeline__dot {
+  background: var(--primary);
+}
+
+.timeline__item--canceled .timeline__dot {
+  background: var(--danger);
+}
+
+.timeline__label {
+  display: block;
+  font-size: 0.92rem;
+}
+
+.timeline__detail {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}

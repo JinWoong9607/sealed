@@ -2,7 +2,13 @@ import type { ReactNode } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
 
-export function AppLayout({ children }: { children: ReactNode }) {
+export function AppLayout({
+  children,
+  notificationsBadge,
+}: {
+  children: ReactNode;
+  notificationsBadge?: ReactNode;
+}) {
   const { session, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -31,6 +37,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
               className={({ isActive }) => (isActive ? 'nav-link nav-link--active' : 'nav-link')}
             >
               선물 만들기
+            </NavLink>
+            <NavLink
+              to="/notifications"
+              className={({ isActive }) => (isActive ? 'nav-link nav-link--active' : 'nav-link')}
+            >
+              알림{notificationsBadge}
             </NavLink>
           </nav>
           {session && (

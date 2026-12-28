@@ -1,6 +1,10 @@
+export { cancelGift } from './api/cancel-gift';
 export { createGift } from './api/create-gift';
+export { getGift } from './api/get-gift';
 export { getGifts } from './api/get-gifts';
 export { CreateGiftForm } from './components/CreateGiftForm';
+export { GiftDetailCard } from './components/GiftDetailCard';
 export { GiftList } from './components/GiftList';
 export { GiftStatusBadge } from './components/GiftStatusBadge';
+export { GiftTimeline } from './components/GiftTimeline';
 export type { CreateGiftInput, GiftBoxTab, GiftDetail, GiftStatus, GiftSummary } from './types';

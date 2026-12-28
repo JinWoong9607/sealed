@@ -1,7 +1,9 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute, useAuth } from '@/lib/auth';
 import { CreateGiftRoute } from './routes/app/create-gift';
+import { GiftDetailRoute } from './routes/app/gift-detail';
 import { GiftsRoute } from './routes/app/gifts';
+import { NotificationsRoute } from './routes/app/notifications';
 import { LoginRoute } from './routes/auth/login';
 
 export function AppRoutes() {
@@ -23,6 +25,22 @@ export function AppRoutes() {
         element={
           <ProtectedRoute>
             <CreateGiftRoute />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/gifts/:giftId"
+        element={
+          <ProtectedRoute>
+            <GiftDetailRoute />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/notifications"
+        element={
+          <ProtectedRoute>
+            <NotificationsRoute />
           </ProtectedRoute>
         }
       />

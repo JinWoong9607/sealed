@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { formatTimestamp } from '@/lib/date';
 import { ApiError } from '@/types/api';
 import { getGifts } from '../api/get-gifts';
 import type { GiftBoxTab, GiftSummary } from '../types';
 import { GiftStatusBadge } from './GiftStatusBadge';
-
-function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('ko-KR');
-}
 
 export function GiftList() {
   const [tab, setTab] = useState<GiftBoxTab>('sent');
@@ -81,7 +78,11 @@ export function GiftList() {
           {gifts.map((gift) => (
             <li key={gift.id} className="gift-item">
               <div>
-                <h2 className="gift-item__title">{gift.title}</h2>
+                <h2 className="gift-item__title">
+                  <Link to={`/gifts/${gift.id}`} className="gift-link">
+                    {gift.title}
+                  </Link>
+                </h2>
                 <p className="gift-item__meta">
                   #{gift.id} · 발신자 #{gift.senderId} → 수신자 #{gift.recipientId} · 공개 시각{' '}
                   {formatTimestamp(gift.revealAt)}
