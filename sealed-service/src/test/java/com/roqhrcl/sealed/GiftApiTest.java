@@ -55,7 +55,7 @@ class GiftApiTest {
     @AfterEach
     void clearLedger() {
         redis.delete(java.util.List.of("gift-test:waiting", "gift-test:expiry", "gift-test:active",
-                "gift-test:tokens", "gift-test:sequence"));
+                "gift-test:tokens", "gift-test:sequence", "gift-test:owners"));
         db.update("DELETE FROM payments");
     }
 

@@ -191,3 +191,17 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
   - **리팩토링 및 재검증**: 중복 날짜 포맷을 `src/lib/date.ts`로 추출하고 결제 응답 유실(네트워크 오류) 복구 테스트 1건 추가 후 `cd frontend; npm test; npm run build` → **4파일 12통과 0실패**, `tsc -b && vite build` 성공.
   - **미검증 범위**: 백엔드 미변경에 따른 Gradle 전체/모듈 빌드, 실제 브라우저·컨테이너 연동 E2E 및 k6 부하 테스트.
 - **후속 UI 보완 및 학습 로드맵 추가 (2026-12-28)**: `frontend/`에 Warm Wax-Seal 스타일·반응형 CSS(하단 고정 탭 바 포함)를 적용하고 백엔드 포트폴리오 관점의 코드베이스 학습 로드맵([docs/study-roadmap.md](study-roadmap.md))을 추가했다. `cd frontend; npm test; npm run build` 재검증 → 4파일 12통과 0실패, `tsc -b && vite build` 성공(1.03s). 백엔드·성능 미변경.
+
+### 2026-12-28 M4 k6 성능 비교 (A1 HikariCP · B1 RefundWorker · C1 429 스파이크 · A2 폴링 캐시)
+
+- **스크립트·문서·결과 파일**: [docs/m3-3-bench/load.js](m3-3-bench/load.js), [docs/m4-bench/README.md](m4-bench/README.md), 결과 원본 `build/m4bench/results.json`(A1·B1·C1) 및 `build/m4bench/results-a2.json`(A2). Windows JDK 17.0.16, k6 v2.4.0, WSL2 Docker(PG17·Redis8·Redpanda v24.2.7, 측정 중 시계 고정 후 복원), Gateway(`18080`) + Auth(`18082`) + Sealed(`18081`).
+- **A1 (HikariCP `10 → 20`, `slots=16, cap=200, refund=5000ms`, 30/60 VU × 30초)**:
+  - 30 VU: 완료 결제 TPS `248.6 → 285.5`(+14.8%), 대기→입장 p95 `100.0 → 78.0 ms`, `queue_poll` p95 `51.2 → 32.9 ms`, 결제 p95 `78.6 → 71.9 ms`.
+  - 60 VU: 완료 결제 TPS `224.9 → 266.7`(+18.6%), 대기→입장 p95 `243.0 → 201.0 ms`, `queue_poll` p95 `44.9 → 33.8 ms`, 결제 p95 `66.1 → 62.2 ms`, PG 연결 `11 → 21`, PG 메모리 `167 → 210 MiB`.
+- **B1 (`payment.refund.interval-ms` `5000 → 1000`, `slots=16, cap=200, pool=20`, 30/60 VU × 30초)**:
+  - 완료 결제 TPS `285.5/266.7 → 272.9/254.1`(-4.4~4.7%), 결제 p95 `71.9/62.2 → 74.8/65.3 ms`, 종료 6.5초 후 `REFUND_PENDING` **`591 → 0건`**(`REFUNDED=1,588`, `mock_pg_refunds=1,588`).
+- **C1 (`429` 스파이크: `slots=16, cap=50, pool=20, refund=1000ms`, 80 VU × 30초)**:
+  - 진입 12,155건 중 7,262건(59.7%) `429 QUEUE_FULL`(`queue_join` p95 `60.2 ms`), 완료 결제 4,893건(`162.1 TPS`), 오류율 `0%`, `dupNonFailed=0`, 잔여 슬롯·입장권·`REFUND_PENDING` 모두 `0건`.
+- **A2 (Redis `owners` 해시 + 단일 Lua `poll`, TDD 및 k6 비교)**:
+  - **TDD**: `PaymentApiTest.waitingPollAvoidsDatabaseReadWhileEnforcingOwnership` 작성 후 `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :sealed-service:test --tests "*PaymentApiTest.waitingPollAvoidsDatabaseReadWhileEnforcingOwnership" --rerun` Red 1실패(`TimeoutException` — `sealed_gifts` 잠금 대기) → `payment-queue.lua` + `PaymentQueue.enter()` 구현 후 `:sealed-service:test --tests "*PaymentApiTest" --rerun` Green 29통과 0실패.
+  - **k6 비교**: A2 단독(`pool=10`)은 `slots=16`의 DB 동시 수요를 감당 못해 30/60 VU TPS `199.4/211.6`에 그쳤다. 반면 **A1+A2+B1(`pool=20, refund=1000ms`)** 조합은 동일 조건 A1+B1 대비 60 VU 완료 결제 TPS `254.1 → 268.8`(기준 대비 +19.5%), `wait_to_admit` p95 `209.0 → 191.9 ms`, `queue_poll` med/p95 `13.0/36.4 → 7.3/28.5 ms`, PG CPU `16.88% → 8.33%`로 개선됐고, A2+C1 80 VU 스파이크(`159.2 TPS`, 429 57.7%, `queue_poll` med `21.9 → 10.2 ms`) 포함 전 구간 오류율 **0%**, `dupNonFailed=0`, `owners`/슬롯/입장권/`REFUND_PENDING` **0건**을 확인했다. 기본 설정 반영은 사용자 승인 대기.
