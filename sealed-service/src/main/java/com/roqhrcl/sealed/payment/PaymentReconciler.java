@@ -1,5 +1,7 @@
 package com.roqhrcl.sealed.payment;
 
+import org.springframework.context.annotation.Bean;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -19,7 +21,12 @@ class PaymentReconciler {
         this.batch = batch;
     }
 
-    @Scheduled(fixedDelayString = "${payment.reconcile.interval-ms:5000}")
+    @Bean
+    ThreadPoolTaskScheduler paymentScheduler() {
+        return new ThreadPoolTaskScheduler();
+    }
+
+    @Scheduled(scheduler = "paymentScheduler", fixedDelayString = "${payment.reconcile.interval-ms:5000}")
     void poll() {
         service.reconcile(batch);
     }

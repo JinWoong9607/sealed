@@ -82,3 +82,86 @@
 Corretto 17, PostgreSQL 17, Redis 8, Redpanda v24.2.7에서 `TEST_REDPANDA_TMPFS=rw,size=8g ./gradlew :sealed-service:test --tests '*PaymentApiTest'`를 사용했다. 최초 5건과 취소·권한 검사를 포함한 8건에서 각각 전부 실패했다. 결제 경로 404와 생성 직후 예약 이벤트가 원인이었다. 결제 처리와 예약 조건 변경 후 unpaidIsPrivateAndApprovalSchedulesOnce, timeoutBlocksRetryUntilLookup, failureReleasesOnlyForNewKey, concurrentDifferentKeysChargeOnce, lateApprovalRequiresRefund 등 8건이 통과했다. 추가 회귀 검사 12건 중 sameSenderCannotReuseKeyForAnotherGift와 rejectsUnrecognizedPaymentInputs가 각각 409·400 대신 200으로 실패했다. 발신자별 요청 fingerprint와 입력 검증을 적용한 뒤 12건 통과, 실패 0건이었다. outboxFailureRollsBackConfirmationButLookupRecoversReceipt로 예약 확정 롤백 후 영수증 복구도 확인했다.
 
 PG 호출을 담당하는 PaymentService와 트랜잭션 경계를 가진 PaymentStore를 분리했다. Docker VFS 용량을 고려해 `./gradlew :sealed-service:test --tests '*PaymentLedgerTest'`로 V13 이전 데이터 호환과 timeoutDoesNotLoseApprovalOrPermitAmountChange 등 3건을 분리 검증했다. `TEST_REDPANDA_TMPFS=rw,size=8g ./gradlew -I /tmp/separate.gradle :sealed-service:test`의 임시 init은 PaymentLedgerTest만 제외했다. concurrentSameKeyAndRepeatedRecoveryUseOneReceipt, canceledDuringUnknownGoesDirectlyToRefund, unpaidGiftCannotBlockOrJoinLegacyReveals를 포함한 66건이 통과했다. 합계 69건 통과, 실패·오류·생략 0건이다. 요청에 따라 전체 build와 PR 생성은 수행하지 않았다.
+
+## 2026-12-27 KST — M3-3 구현 전 선택 검토
+
+기준은 M3-2 `1f43c4d`다. Redis ZSET과 Lua, 별도 만료 인덱스, 설정 가능한 정원과 TTL, DB 결제 조회·복구 분리는 확정됐다. Gateway의 `/api/sealeds/**`는 선물 하위 결제·대기열 경로를 포함한다. PaymentStore.reserve는 요청 재전송과 DB 시각을 검사하고 finish는 기한 경과 승인을 REFUND_PENDING으로 보낸다. 아래 비교는 승인 전 예상이며 실측이 아니다.
+
+| 결정 | 대안 | 효과와 비용 |
+| --- | --- | --- |
+| 이미 입장한 뒤 Redis 장애 | 서명 토큰과 DB 사용 기록(추천) | 발급된 권리로 첫 결제를 진행할 수 있다. 서명키 관리, 재사용 차단과 이탈 시 폐기 기록이 필요하다. |
+| 동일 | Redis 원자 검증·소비 | 이탈 즉시 무효화하기 쉽다. 장애 시 첫 결제도 503이므로 정책 완화가 필요하다. |
+| 동일 | DB 입장권 등록·소비 | 장애 중 검증과 폐기를 DB로 처리한다. 승급마다 쓰기와 저장소 간 실패 보정이 필요하다. |
+| 슬롯 반환과 승급 | 결제 종료·이탈 반환 및 요청·주기 회수(추천) | 대기자가 요청하지 않아도 진행한다. 유휴 시에도 Redis 호출이 있다. |
+| 동일 | 종료·이탈 반환 및 요청 시만 회수 | 유휴 비용이 적지만 다음 요청이 올 때까지 승급이 지연된다. |
+| 동일 | TTL·이탈 반환 및 주기 회수 | 결제 완료 후 반환 실패 처리가 단순하나 빈 슬롯 재사용이 늦어진다. |
+| 환불 재시도 | 기존 PaymentReconciler에 별도 배치 추가(추천) | 기존 설정과 운영 절차를 유지한다. 작업 지연이 서로 전파될 수 있다. |
+| 동일 | 독립 스케줄러와 DB 임대 | 여러 워커의 중복 호출을 줄이지만 임대 만료와 복구 상태를 관리해야 한다. |
+| 동일 | 독립 스케줄러로 재조회 | 주기를 분리할 수 있지만 여러 워커가 같은 PG 요청을 보낼 수 있다. |
+
+환불은 PG 성공 후 로컬 커밋 실패에도 결제 UUID로 중복 효과가 없는지 확인해야 한다. 승인 전 변경은 검토 기록 1건이며 Red·Green·리팩토링 검증 0건, M4 성능 미측정이다.
+
+### 2026-12-27 M3-3 승인 및 Green 인계
+
+개발자가 A3 / B1 / C3을 승인했다. Redis 승급 후 PostgreSQL에 입장권을 등록해 발급 이후 첫 결제는 Redis 없이 검증하고, 등록 실패 시 같은 토큰에 대해서만 슬롯을 보정한다. 요청과 주기 작업에서 승급하며 결제 처리 종료와 이탈 때 반환한다. 환불은 승인 조회와 별도 스레드에서 실행하고 결제 UUID별 Mock PG 환불 기록으로 재시도 효과를 제한한다. V13 → V14. 설정 기본값은 기능 확인용으로 성능 실측이나 M4 튜닝은 하지 않았다.
+
+JDK 17, WSL Docker 엔진을 유지하고 Windows에서 다음 명령을 사용했다.
+
+```powershell
+$env:DOCKER_HOST='tcp://127.0.0.1:2375'
+.\gradlew.bat :sealed-service:test --tests '*PaymentApiTest.rejectsForgedAdmission' --tests '*PaymentApiTest.fifoCapAndLeave' --tests '*PaymentApiTest.registrationFailureReturnsSlot' --tests '*PaymentApiTest.waitingPastDeadlineCannotCharge' --tests '*PaymentApiTest.refundRetriesAfterLostResponse' --tests '*InfrastructureTest.refundsHaveDedicatedThread' --rerun
+```
+
+- 최초 Docker 연결 실패 6건은 제외했다. Red 6건 실패. rejectsForgedAdmission은 403 대신 200, fifoCapAndLeave·waitingPastDeadlineCannotCharge·refundRetriesAfterLostResponse는 입장 경로 404, registrationFailureReturnsSlot은 DB 테이블 부재, refundsHaveDedicatedThread는 전용 풀 부재였다.
+- Green 과정에서 Redis 스크립트 생성자 컴파일 오류와 queueScheduler 빈 이름 충돌을 수정했다. 재실행 XML은 PaymentApiTest 5건과 InfrastructureTest 1건 통과, 실패·오류·생략 0건이다. 등록 거절 후 다른 선물 즉시 입장, 환불 성공 후 로컬 갱신 실패와 재처리, 풀별 실제 실행 스레드를 확인했다.
+- 세션 전환 기준에 따라 여기서 인계한다. feat/m3-3-payment-queue 기준 1f43c4d, 미커밋, PR 미생성. 기존 PaymentApiTest의 pay 도우미가 아직 토큰을 보내지 않는다. 기존 멱등·권한·경합 검증을 유지하며 정비하고 Redis 장애, 동시 승급과 이탈, TTL 만료, PG 자체 실패를 검증해야 한다. 특히 Redis 승급과 DB 쓰기 사이 이탈·만료 경합, 두 저장소 만료 시각 차이, 기존 스케줄러와 테스트 간 간섭을 검토한다. 리팩토링 및 :sealed-service:test :gateway:test, 문서 갱신, 커밋과 push가 남았다. 기존 docs/m2-local-2026-12-27.md는 제외한다.
+
+2026-12-27 · [M3-3 작업 인계](m3-3-handoff.md)를 0건에서 1건으로 추가했다. 기존 JUnit XML 2개에서 신규 6건 통과를 재확인했고 내부 링크 16개를 검사했다. 문서만 변경해 테스트 재실행과 성능 측정은 생략했다.
+
+### 2026-12-27 M3-3 최종 회귀 검증 및 마무리
+
+- 승인 조합 A3 / B1 / C3의 선택 근거를 구현과 테스트로 마감했다.
+  - **A3 (Redis 승급 + DB 입장권 등록·소비)**: 서명키 운영 대신 `payment_admissions`에 발급·소비·폐기 상태를 기록해 이력을 단일 DB에서 추적하고, 발급 후 Redis가 중단돼도 첫 결제·조회·복구·동일 키 재전송이 이어지도록 했다. DB 등록 실패 시 동일 토큰 슬롯만 보정 반환하며, 보상 반환이 Redis 단절로 유실돼도 만료 시 회수한다.
+  - **B1 (결제 종료·이탈 즉시 반환 + 요청·주기 만료 회수)**: 정상 완료·이탈 직후 후속 대기자를 즉시 승급시키고, 비정상 이탈은 요청 경로와 `QueueScheduler`가 만료 인덱스로 회수한다. 반환은 토큰 세대를 대조해 지연 반환이 새 입장권을 지우지 못하게 했다.
+  - **C3 (독립 스레드 환불 워커 + 미처리 행 재조회)**: `RefundReconciler`를 `refundScheduler` 전용 풀에 분리해 환불 지연이 `PaymentReconciler`에 전파되지 않게 했고, `mock_pg_refunds`의 결제 UUID 기본 키로 동시 워커·로컬 갱신 실패 재시도에서도 환불 효과를 1건으로 제한했다.
+- 변경 전 → 후: Flyway V13 → V14, `sealed-service` 테스트 69건 → 82건(`PaymentApiTest` 26건, `GiftApiTest` 14건, `InfrastructureTest` 3건 등), `gateway` 테스트 4건 → 5건(`routesQueueAndPaymentWithAdmissionHeaders` 추가), 합계 87건.
+- 검증(Red → Green):
+  - 기존 인계 6건 Red 6실패 → Green 6통과에 더해, 전체 회귀 첫 실행에서 `GiftApiTest.confirm`이 `Admission-Token`을 보내지 않아 5건이 Red 실패(`expected:<PAID> but was:<403>`)했다. `GiftApiTest.confirm`에 `/payment-queue` 입장권 획득을 연동하고 테스트 전용 prefix와 스케줄러 비활성을 적용해 14/14 Green 통과를 확인했다.
+  - `PaymentApiTest`는 기존 M3-2 `pay` 흐름을 `withoutToken`(재전송·오류 검증)과 `submit(admit(id), ...)`(신규 결제)로 정비하고, `rejectsMissingOtherGiftOtherUserAndConsumedToken`, `redisUnavailableOnlyBlocksEntry`, `dbExpiryDoesNotStrandSlot`, `expiredWaiterAndConcurrentPromotion`, `leaveWhileRegisteringRevokesLateInsert`, `lostCompensationEventuallyReleases`, `failedRefundDoesNotBlockNextAndConcurrentRetryIsIdempotent`까지 26/26 통과했다.
+  - 초기 전체 실행에서 WSL2의 `systemd-timesyncd`와 `hv_utils` 충돌로 ±30초 시계 점프가 발생해 시계 의존 테스트(`GiftApiTest.invalidRequestsAndConflictingReplay`, `OutboxRelayTest`, `RelayRecoveryTest`, `redisUnavailableOnlyBlocksEntry`)가 환경 오류로 실패했다. 테스트 동안만 WSL2 시계를 호스트 RTC와 동기화·고정(종료 후 복원)하고 `.\gradlew.bat :sealed-service:test :gateway:test --rerun`을 실행한 결과 `sealed-service` 82건(실패·오류·생략 0), `gateway` 5건(실패·오류·생략 0), 합계 87건 통과를 JUnit XML로 확인했다.
+  - 미검증 범위: 전체 `./gradlew build`, `:auth-service:test`, `:notification-service:test`, M4 k6 부하·성능 측정은 이번 작업 범위에서 제외해 미측정이다.
+
+### 2026-12-27 M3-3 k6 부하 비교 (`slots=1` 기준 vs `slots=8, 16` 후보)
+
+- **스크립트·설계 문서·결과 파일**: [docs/m3-3-bench/README.md](m3-3-bench/README.md), [docs/m3-3-bench/load.js](m3-3-bench/load.js), 결과 원본 `build/m33bench/results.json`(로컬 임시). 커밋 `8e4442c`, Windows JDK 17.0.16, k6 v2.4.0, WSL2 Docker(PostgreSQL 17, Redis 8, Redpanda v24.2.7, 측정 중 시계 고정 후 복원), Gateway(`18080`) + Auth + Sealed 3개 JAR. 프로덕션 기본 설정은 변경하지 않았다.
+- **부하 시나리오**: 설정별 5 VU 5초 워밍업 및 DB/Redis 초기화 후 `10 / 30 / 60 VU` 각 30초 연속 실행(`선물 생성 → 대기열 진입·20ms 폴링 → 결제 → 10% 취소·환불`).
+- **기준(`slots=1, capacity=100`) → 후보(`slots=8, capacity=200` / `slots=16, capacity=200`) 비교**:
+  - 10 VU: 완료 결제 TPS `37.0 → 214.7 / 232.0`, 대기→입장 p95 `291 → 36 / 21 ms`, 결제 p95 `22.4 → 26.7 / 30.0 ms`, 폴링 건수 `11,267 → 2,680 / 0`, 429 `0건`.
+  - 30 VU: 완료 결제 TPS `37.6 → 232.6 / 255.7`, 대기→입장 p95 `842 → 119 / 88 ms`, 결제 p95 `19.2 → 33.2 / 61.8 ms`, 폴링 건수 `36,830 → 23,454 / 7,549`, 429 `0건`.
+  - 60 VU: 완료 결제 TPS `33.3 → 126.0 / 200.1`, 대기→입장 p95 `1,895 → 806 / 294 ms`, 결제 p95 `23.0 → 65.8 / 70.4 ms`, 폴링 건수 `72,145 → 45,500 / 30,976`, 429 `0건`.
+  - 자원 표본(`docker stats`, 60 VU 종료 직후): PG CPU `1.98% → 11.52% / 20.37%`(메모리 `141 → 174 / 186 MiB`), Redis CPU `0.12~0.19%`(메모리 `9.8~12 MiB`), PG 연결 수 `11`(HikariCP 기본 10 + 측정 세션 1).
+- **정합성·오류·발견된 병목**:
+  - 전체 40,625건 완료 결제에서 중복 비실패 결제(`dupNonFailed`) **0건**, `create`/`pay`/`cancel` 오류율 **0%**.
+  - **동시 등록 경합 오류 발견**: `slots=8`(총 4건: 10 VU `join` 1건 0.015%, 60 VU `poll` 3건 0.007%)과 `slots=16`(총 4건: 30 VU `join` 1건·`poll` 1건, 60 VU `poll` 2건)에서 희귀 오류가 발생해 종료 후 미소비 입장권(`1~2건`) 및 잔여 Redis 슬롯(`1건`)이 남았다. 동일 `(gift_id, token)`에 대한 동시 `register()` 호출 시 `payment_admissions`의 `token UNIQUE` 충돌 또는 경합 처리 보완 후보로 식별했다.
+  - **폴링·풀·환불 상한 확인**: 60 VU에서 대기 VU의 `GET /payment-queue`가 매번 `checkOwner` DB 조회를 수행해 기본 HikariCP 풀(10)과 경합하며 `paidTps`가 하락했고(`slots=8`: 232.6→126.0, `slots=16`: 255.7→200.1), `slots=16`에서는 환불 발생률(약 23건/초)이 `RefundWorker` 기본 상한(100건/5초 = 20건/초)을 초과해 종료 6.5초 뒤 `REFUND_PENDING` 395건이 남았다. 설정 변경 및 코드 수정은 승인 전 보류한다.
+
+### 2026-12-28 M3-3 `PaymentQueue.register()` 동시 등록 경합 TDD 수정 및 k6 재검증
+
+- **원인과 선택 근거**: `PaymentQueue.register()`의 기존 `INSERT ... ON CONFLICT(gift_id) DO UPDATE`는 `gift_id` PK만 충돌 대상으로 다루어, 승급 스레드와 폴링 스레드가 동일 `(gift_id, token)`을 동시 등록할 때 `payment_admissions_token_key(token)` UNIQUE 제약 위반(`23505`)이 발생했다. 예외 처리가 해당 토큰의 Redis 슬롯을 해제하고 503을 반환해 `join`/`poll` 오류(총 8건)와 미소비 입장권(`1~2건`)·잔여 Redis 슬롯(`1건`) 누수로 이어졌다. V14 스키마나 프로덕션 기본 설정을 바꾸지 않고 `INSERT ... ON CONFLICT DO NOTHING`(전체 유니크 제약 흡수) → 미등록 시 만료·소비 이전 토큰 조건부 `UPDATE` → 동시 삭제 대비 `INSERT` 1회 재시도 구조(`persistAdmission`)로 변경하고, `registered(gift, token)`가 `consumed OR expires_at > clock_timestamp()`를 확인하게 해 진행 중 결제의 조기 슬롯 해제도 차단했다. HikariCP·폴링·`RefundWorker` 튜닝은 M4 범위로 미변경했다.
+- **TDD 검증 (Red → Green → 리팩토링)**:
+  - **Red**: `PaymentApiTest.concurrentRegisterForSameAdmissionSucceedsWithoutLeakingSlot` 작성 후 `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :sealed-service:test --tests "*PaymentApiTest.concurrentRegisterForSameAdmissionSucceedsWithoutLeakingSlot" --rerun` 실행 → 1건 실패(`AssertionFailedError at PaymentApiTest.java:543`, `expected: 200 but was: 503`, 최초 WSL 미기동 환경 오류는 제외).
+  - **Green**: `PaymentQueue.register()`에 `ON CONFLICT DO NOTHING` + 조건부 `UPDATE` + `registered()` 적용 후 동일 명령 재실행 → 1통과 0실패.
+  - **리팩토링 및 회귀 검증**: `persistAdmission`/`insertAdmission`/`replaceStaleAdmission` 분리 및 소비 후 재진입·지연 등록 회귀 테스트 `concurrentReregisterAndLateRegisterPreserveActiveSlot` 추가 후 WSL2 시계 동기화·고정 상태에서 `.\gradlew.bat :sealed-service:test :gateway:test --rerun` 실행 → `sealed-service` 84건(기존 82→84), `gateway` 5건, 합계 89건 통과, 실패·오류·생략 0건(전체 `./gradlew build`, `:auth-service:test`, `:notification-service:test`는 이번 범위 외 미실행).
+- **k6 재측정 전/후 비교**:
+  - **스크립트·환경·결과 파일**: [docs/m3-3-bench/load.js](m3-3-bench/load.js) 및 [docs/m3-3-bench/README.md](m3-3-bench/README.md)(수정 전 실측 증거 `ce85fde` 보존 후 6절 추가), 결과 원본 `build/m33bench/results-after-fix.json`(수정 전 `build/m33bench/results.json` 보존). Windows JDK 17.0.16, k6 v2.4.0, WSL2 Docker(PG17·Redis8·Redpanda v24.2.7, 측정 중 시계 고정 후 복원), Gateway(`18080`) + Auth(`18082`) + Sealed(`18081`), 설정별 5 VU 5초 워밍업·초기화 후 `10 / 30 / 60 VU` 각 30초 연속 실행.
+  - **`cand_s8_c200` (`slots=8, capacity=200`) 전 → 후**:
+    - 10 VU: 완료 결제 TPS `214.7 → 192.6`, 대기→입장 p95 `36.0 → 38.0 ms`, 결제 p95 `26.7 → 39.2 ms`, `join`/`poll`/`pay` 오류율 `0.015%/0/0 → 0/0/0`.
+    - 30 VU: 완료 결제 TPS `232.6 → 203.0`, 대기→입장 p95 `119.0 → 138.0 ms`, 결제 p95 `33.2 → 38.7 ms`, 오류율 `0/0/0 → 0/0/0`.
+    - 60 VU: 완료 결제 TPS `126.0 → 160.0`, 대기→입장 p95 `806.1 → 383.0 ms`, 결제 p95 `65.8 → 47.3 ms`, 오류율 `0/0.007%/0 → 0/0/0`, 직후 Redis `active` `2 → 0`.
+    - 정합성(6.5초 후): 총 오류 `4 → 0건`, `dupNonFailed` `0 → 0`, 잔여 Redis `active`/`waiting` `1/0 → 0/0`, 미소비 입장권 `2 → 0건`(전체 포함 `0`), PG CPU `11.52% → 11.88%`(메모리 `174 → 139 MiB`), Redis CPU `0.19% → 0.17%`, PG 연결 `11`.
+  - **`cand_s16_c200` (`slots=16, capacity=200`) 전 → 후**:
+    - 10 VU: 완료 결제 TPS `232.0 → 237.5`, 대기→입장 p95 `21.0 → 20.0 ms`, 결제 p95 `30.0 → 28.9 ms`, 오류율 `0/0/0 → 0/0/0`.
+    - 30 VU: 완료 결제 TPS `255.7 → 265.0`, 대기→입장 p95 `88.0 → 81.0 ms`, 결제 p95 `61.8 → 60.1 ms`, 오류율 `0.013%/0.013%/0 → 0/0/0`, 직후 Redis `active` `1 → 0`.
+    - 60 VU: 완료 결제 TPS `200.1 → 246.9`, 대기→입장 p95 `294.0 → 217.0 ms`, 결제 p95 `70.4 → 58.9 ms`, 오류율 `0/0.006%/0 → 0/0/0`, 직후 Redis `active` `2 → 0`.
+    - 정합성(6.5초 후): 총 오류 `4 → 0건`, `dupNonFailed` `0 → 0`, 잔여 Redis `active`/`waiting` `1/0 → 0/0`, 미소비 입장권 `1 → 0건`(전체 포함 `0`), `REFUND_PENDING` `395 → 595건`(M4 범위 미변경), PG CPU `20.37% → 18.41%`(메모리 `186 → 155 MiB`), Redis CPU `0.17% → 0.14%`, PG 연결 `11`.
+  - **요약**: 총 39,290건 완료 결제에서 `create`/`join`/`poll`/`pay`/`cancel` 오류율 **0%**, `dupNonFailed` **0건**, 잔여 입장권·Redis 슬롯 **0건** 확인. `baseline_s1_c100`은 오류·누수 0건이었던 기준선으로 이번 재측정에서는 제외했다.

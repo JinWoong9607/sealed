@@ -15,16 +15,23 @@ public class PaymentService {
     private final PaymentStore store;
     private final PaymentGateway pg;
 
-    PaymentService(PaymentStore store, PaymentGateway pg) {
+    private final PaymentQueue queue;
+
+    PaymentService(PaymentStore store, PaymentGateway pg, PaymentQueue queue) {
+        this.queue = queue;
         this.store = store;
         this.pg = pg;
     }
 
-    public Payment pay(long sender, long gift, String key, long amount) {
-        var start = store.reserve(sender, gift, key, amount);
+    public Payment pay(long sender, long gift, String key, long amount, String token) {
+        var start = store.reserve(sender, gift, key, amount, token);
         Payment payment = start.payment();
         if (!start.created()) return payment;
-        return resolve(payment, () -> pg.charge(payment.id(), payment.amount()));
+        try {
+            return resolve(payment, () -> pg.charge(payment.id(), payment.amount()));
+        } finally {
+            queue.complete(gift, token);
+        }
     }
 
     public Payment lookup(long sender, long gift, String key) {

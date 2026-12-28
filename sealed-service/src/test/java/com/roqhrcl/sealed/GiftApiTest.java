@@ -26,7 +26,9 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {"outbox.relay.enabled=false", "reveal.enabled=false", "payment.amount=700"})
+@SpringBootTest(properties = {"outbox.relay.enabled=false", "reveal.enabled=false", "payment.amount=700",
+        "payment.queue.prefix=gift-test:", "payment.queue.enabled-sweep=false",
+        "payment.refund.enabled=false", "payment.reconcile.enabled=false"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class GiftApiTest {
@@ -35,17 +37,25 @@ class GiftApiTest {
     @Autowired GiftService service;
     @Autowired JdbcTemplate db;
     @Autowired TransactionTemplate tx;
+    @Autowired org.springframework.data.redis.core.StringRedisTemplate redis;
 
     private final ScheduleGift request = new ScheduleGift(8, "title", "hidden", Instant.now().plusSeconds(3600));
 
     private void confirm(long id) throws Exception {
+        String queueBody = mvc.perform(post(API + "/" + id + "/payment-queue").with(jwt().jwt(j -> j.subject("7"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ADMITTED"))
+                .andReturn().getResponse().getContentAsString();
+        String token = JsonMapper.builder().build().readTree(queueBody).path("token").asString();
         mvc.perform(post(API + "/" + id + "/payments").with(jwt().jwt(j -> j.subject("7")))
-                .header("Idempotency-Key", "pay-" + id).contentType("application/json")
+                .header("Idempotency-Key", "pay-" + id).header("Admission-Token", token)
+                .contentType("application/json")
                 .content("{\"amount\":700}")).andExpect(jsonPath("$.status").value("PAID"));
     }
 
     @AfterEach
     void clearLedger() {
+        redis.delete(java.util.List.of("gift-test:waiting", "gift-test:expiry", "gift-test:active",
+                "gift-test:tokens", "gift-test:sequence"));
         db.update("DELETE FROM payments");
     }
 

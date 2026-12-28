@@ -36,7 +36,7 @@ class PaymentStore {
     record Start(Payment payment, boolean created) {}
 
     @Transactional
-    public Start reserve(long sender, long gift, String key, long amount) {
+    public Start reserve(long sender, long gift, String key, long amount, String token) {
         if (db.queryForList("SELECT id FROM sealed_gifts WHERE id=? AND sender_id=? FOR UPDATE",
                 Long.class, gift, sender).isEmpty()) throw new BusinessException(SEALED_NOT_FOUND);
         var request = new PaymentRequests.Request(sender, gift, key, amount);
@@ -52,6 +52,10 @@ class PaymentStore {
                 ON CONFLICT DO NOTHING
                 """, id, key, price, gift);
         if (inserted == 0) throw new BusinessException(PAYMENT_CONFLICT);
+        if (db.update("""
+                UPDATE payment_admissions SET consumed=true
+                WHERE gift_id=? AND token::text=? AND NOT consumed AND expires_at>clock_timestamp()
+                """, gift, token) != 1) throw new BusinessException(ADMISSION_REQUIRED);
         requests.claim(request, id);
         return new Start(new Payment(id, gift, price, PROCESSING), true);
     }
