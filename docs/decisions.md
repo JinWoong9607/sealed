@@ -220,3 +220,18 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
   - **Red**: `GatewayObservabilityTest`, `AuthObservabilityTest`, `ObservabilityTest`, `NotificationObservabilityTest` 작성 후 실행 → 4개 모듈 총 8건 중 8실패(Actuator 401/404, `X-Request-Id` 헤더·Outbox `trace_id`·소비자 MDC 미구현).
   - **Green**: `common-core` 추적/Outbox 전파·Actuator 설정·V15 적용 후 `.\gradlew.bat test --rerun` 실행 시 `ObservabilityTest`가 `OutboxRelayTest`의 공유 토픽(`RELAY`)과 충돌해 1건 실패 → 전용 토픽(`outbox-trace-test`) 분리 후 `.\gradlew.bat test` 재실행 → **`auth-service` 10, `gateway` 9, `sealed-service` 86, `notification-service` 11, 총 116통과 0실패·오류·생략**(`common-core:test`는 `NO-SOURCE`).
   - **Compose 검증**: `docker compose -f compose.yaml -f compose.monitoring.yml config --quiet` 통과(`COMPOSE_CONFIG_OK`). 모니터링 컨테이너 실제 기동·스크랩 확인 및 k6는 이번 범위 외 미실행.
+
+### 2026-12-28 M4 튜닝 기본값 반영 및 포트폴리오 문서 마감 (`chore/m4-finalize`)
+
+- **선택과 근거**:
+  - [docs/m4-bench/README.md](m4-bench/README.md)의 A1+A2+B1 k6 비교(60 VU 기준 완료 결제 `224.9 → 268.8 TPS(+19.5%)`, `queue_poll` 중앙값 `16.4 → 7.3 ms(-55%)`, `wait_to_admit` p95 `243.0 → 191.9 ms(-21.0%)`, PG CPU `16.88% → 8.33%`, `REFUND_PENDING` `377 → 0건`, 오류·누수 `0`) 근거에 따라 `sealed-service/src/main/resources/application.yaml`의 기본값을 `spring.datasource.hikari.maximum-pool-size: 20` 및 `payment.refund.interval-ms: 1000`으로 반영했다. 대기열 `payment.queue.slots`/`capacity`는 배포 환경별 부하 목표에 따라 주입할 수 있도록 기존 기본값을 유지했다.
+  - 전체 테스트 실행 중 `sealed-service`의 단일 공유 Testcontainers PostgreSQL(기본 `max_connections=100`)이 캐시된 다중 `@SpringBootTest` 컨텍스트(각 20풀)로 인해 `FATAL: sorry, too many clients already`(40건 실패)를 일으켜, 테스트 전용 `TestcontainersConfiguration`의 PostgreSQL 컨테이너에만 `max_connections=300`을 지정했다(프로덕션 설정 무변경).
+  - 루트 [README.md](../README.md)를 MSA 4개 서비스 + `common-core` + React 데모(`frontend/`) + PLG 관측성(`compose.monitoring.yml` · `X-Request-Id` 전파) + 핵심 기술 결정 + M4 전/후 성능 표 + 최신 로컬 실행·검증 명령 기준으로 마감하고, [docs/m4-bench/README.md](m4-bench/README.md)의 "프로덕션 기본 설정 미변경" 문구를 기본값 반영 완료로 갱신했다.
+- **변경 전 → 후**: `sealed-service` 기본값 `hikari.maximum-pool-size` `10(라이브러리 기본) → 20`, `payment.refund.interval-ms` `5000(어노테이션 기본) → 1000`, `sealed-service` 테스트 `87 → 88건`(총 백엔드 `117 → 118건`). 추가 k6 재측정은 동일 파라미터·코드(A1+A2+B1) 실측값을 그대로 반영하므로 미실행(미측정).
+- **TDD 검증 (Red → Green → 전체 회귀)**:
+  - **Red**: `InfrastructureTest.appliesM4TunedDefaults` 작성 후 `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :sealed-service:test --tests "*InfrastructureTest.appliesM4TunedDefaults" --rerun` 실행 → 1건 실패(`AssertionFailedError at InfrastructureTest.java:67`, `expected: 20 but was: 10`).
+  - **Green**: `sealed-service/src/main/resources/application.yaml`에 `spring.datasource.hikari.maximum-pool-size: 20`, `payment.refund.interval-ms: 1000` 추가 후 동일 명령 재실행 → 1통과 0실패.
+  - **전체 회귀 검증**:
+    - `.\gradlew.bat test --rerun`에서 공유 PG `max_connections=100` 초과(`sorry, too many clients already`) 40건 실패 확인 → `TestcontainersConfiguration`에 `max_connections=300` 적용 후 `.\gradlew.bat test` 재실행 → **`auth-service` 10, `gateway` 9, `sealed-service` 88, `notification-service` 11, 총 118통과 0실패·오류·생략**(`common-core:test`는 `NO-SOURCE`).
+    - `cd frontend; npm test; npm run build` → Vitest **4파일 12통과 0실패**, `tsc -b && vite build` 성공(1.15s).
+  - **미검증 범위**: `./gradlew build`(JAR 패키징 단계 포함 전체 빌드) 및 기본값 반영 후 k6 재실행(동일 A1+A2+B1 실측으로 대체).

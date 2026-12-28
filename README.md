@@ -1,142 +1,208 @@
 # Sealed
 
-텍스트 선물을 예약하고 지정한 시각에 수신자에게 공개한다. 자기 자신에게도 보낼 수 있다.
+지정한 시각까지 본문을 잠그는 **예약 공개 선물 MSA 백엔드** 프로젝트다. 단순 CRUD를 넘어 분산 환경에서의 **무상태 인증 경계, 시간 기반 TOCTOU 방어, 트랜잭셔널 Outbox 비동기 릴레이, 이중 멱등 알림 소비, 3단 멱등 결제·환불, Redis Lua 대기열, 경량 PLG 관측성**을 TDD와 k6 실측으로 검증해 구현했다.
 
-## 로컬 실행
+- **Backend**: Java 17, Spring Boot 4.1, Spring Cloud Gateway (WebFlux), JPA/JDBC, Flyway
+- **Data & Messaging**: PostgreSQL 17, Redis 8 (Lua), Redpanda (Kafka 호환)
+- **Frontend Demo**: React 19, TypeScript, Vite, React Router (Bulletproof React)
+- **Observability & Load Test**: Micrometer + Prometheus, Loki + Promtail, Grafana, k6, Testcontainers
 
-JDK 17과 Docker를 준비한다. 루트의 `.env.example`을 참고해 `.env`에 PostgreSQL 계정 정보를 설정하고
-`docker compose up -d`로 PostgreSQL, Redis, Redpanda를 실행한다. 서비스 프로세스에는
-`DB_USERNAME`, `DB_PASSWORD`를 같은 계정으로 설정한다. 인증 서비스에는 별도 보관한 RSA 키의
-리소스 URI를 `JWT_PRIVATE_KEY`(PKCS#8 PEM), `JWT_PUBLIC_KEY`(X.509 PEM)에 지정한다.
-각 모듈의 로컬 예제 파일도 참고한다. 실제 키와 환경 파일을 Git에 포함하지 않는다.
+---
 
-각각 별도 터미널에서 실행한다.
+## 아키텍처
 
-```sh
-./gradlew :auth-service:bootRun
+```mermaid
+flowchart LR
+    FE["frontend (:5173)<br/>Bulletproof React SPA<br/>JWT 메모리 · 멱등키 · 폴링/복구"]
+    GW["gateway (:8080)<br/>WebFlux · JWKS 검증<br/>X-Request-Id 생성/전파"]
+    AUTH["auth-service (:8082)<br/>RS256 발급 · JWKS<br/>@Profile('demo') 로그인"]
+    SEALED["sealed-service (:8081)<br/>선물 · Lua 대기열 · 결제/환불<br/>공개 스케줄러 · Outbox 릴레이"]
+    NOTI["notification-service (:8083)<br/>이중 멱등 소비 · DLT<br/>인앱 알림 API"]
+
+    PG[("PostgreSQL 17 (:5432)<br/>auth_db / sealed_db / notify_db")]
+    REDIS[("Redis 8 (:6379)<br/>payment-queue.lua")]
+    KAFKA[("Redpanda (:19092)<br/>sealed-events / -dlt")]
+
+    PROM["Prometheus (:9090)<br/>/actuator/prometheus"]
+    LOKI["Promtail → Loki (:3100)<br/>traceId 로그 수집"]
+    GRAF["Grafana (:3000)<br/>HikariCP · HTTP · JVM"]
+
+    FE -- "/api/*" --> GW
+    GW -- "/api/auth/demo-*" --> AUTH
+    GW -- "/api/sealeds/**" --> SEALED
+    GW -- "/api/notifications/**" --> NOTI
+    GW -. "JWKS" .-> AUTH
+    SEALED -. "JWKS 이중 검증" .-> AUTH
+    NOTI -. "JWKS 이중 검증" .-> AUTH
+
+    AUTH --> PG
+    SEALED --> PG
+    SEALED --> REDIS
+    SEALED -- "Outbox + X-Request-Id" --> KAFKA
+    KAFKA -- "traceId MDC 전파" --> NOTI
+    NOTI --> PG
+
+    PROM -. "scrape" .-> GW
+    PROM -. "scrape" .-> AUTH
+    PROM -. "scrape" .-> SEALED
+    PROM -. "scrape" .-> NOTI
+    GRAF --> PROM
+    GRAF --> LOKI
+```
+
+### 모듈 구성
+
+| 모듈 / 디렉터리 | 포트 | 역할 |
+| --- | :---: | --- |
+| `gateway` | `8080` | 단일 진입점, RS256 JWKS 검증, `X-Request-Id` 생성·정규화·전파, 데모 로그인 경로만 제한 허용 |
+| `auth-service` | `8082` | RS256 JWT 발급(`TokenIssuer`), `/.well-known/jwks.json` 공개, `demo` 프로필 화이트리스트 로그인 |
+| `sealed-service` | `8081` | 선물 예약·조회·취소, Redis Lua 대기열 + DB 입장권, 3단 멱등 결제·보상 환불, 공개 스케줄러, Outbox 비동기 릴레이 |
+| `notification-service` | `8083` | `sealed-events` 이중 멱등 소비, DLT 격리, 인앱 알림 목록·미확인 건수·읽음 API |
+| `common-core` | — | 공통 `AccessTokens`/JWKS 검증, `ApiSecurity`, `RequestTrace`/`X-Request-Id` MDC 필터, Problem Details 오류 규약 |
+| `frontend` | `5173` | Bulletproof React 기반 시연 클라이언트(데모 로그인, 선물 생성/상세/타임라인, 대기열 폴링, 결제 `UNKNOWN` 복구, 취소·환불, 알림) |
+| `infra/monitoring` | `3000`/`9090`/`3100` | 분리된 `compose.monitoring.yml` 기반 Prometheus + Loki + Promtail + Grafana 자동 프로비저닝 |
+
+---
+
+## 핵심 기술 결정
+
+상세 근거와 실험 이력은 [docs/decisions.md](docs/decisions.md), 코드베이스 단계별 해설은 [docs/study-roadmap.md](docs/study-roadmap.md)에 기록했다.
+
+| 영역 | 핵심 결정 및 설계 |
+| --- | --- |
+| **무상태 인증 경계** | Gateway + 각 API 서비스에서 RS256 JWKS 이중 검증. 위조/누락(`401 UNAUTHORIZED`)과 JWKS 장애(`503 JWKS_UNAVAILABLE`)를 분리하고, 캐시된 유효 키로는 장애 중에도 요청을 처리한다. 데모 로그인은 `@Profile("demo")` 화이트리스트(`sender`/`recipient`)로만 격리했다. |
+| **시간 기반 공개 & TOCTOU 방어** | 공개 여부는 DB `clock_timestamp()` 단일 기준으로 판정한다. 상세 조회는 `FOR SHARE` 잠금 후 fresh snapshot을 재조회해 취소 커밋 직전 본문 누출을 차단하며, 선물 본문·SQL 바인드 값·토큰은 로그에 출력하지 않는다. |
+| **트랜잭셔널 Outbox 비동기 릴레이** | 짧은 선점 TX(`claim_token` + `lease_until` + `SKIP LOCKED`)로 DB 잠금을 분리하고 제한된 비동기 전송과 일시/영구 오류 격리(`QUARANTINED`), 전용 스케줄러 풀 분리를 적용했다. |
+| **이중 멱등 알림 소비** | `processed_event(consumer, event_id)`와 `notifications(recipient_id, gift_id, notification_type)` 이중 UNIQUE 제약으로 재발행·중복 소비를 차단하고, 손상 페이로드·재시도 소진 건은 `sealed-events-dlt`로 격리한다. |
+| **3단 멱등 결제 & 보상 환불** | `WHERE status <> 'FAILED'` 부분 유일 인덱스와 요청 지문(SHA-256) 멱등키로 중복 결제를 방지한다. PG 호출은 DB TX 밖에서 수행해 `UNKNOWN`/응답 유실 시 영수증 재조회로 복구하며, 독립 스레드 `RefundWorker`가 `REFUND_PENDING → REFUNDED`를 보상 처리한다. |
+| **Redis Lua 대기열 + DB 입장권** | Redis Lua로 원자적 진입·승급·이탈을 처리하되 발급된 입장권은 PostgreSQL `payment_admissions`에 분리 저장해 Redis 장애 시에도 기입장자 결제를 보장한다. 동시 등록 경합은 `ON CONFLICT DO NOTHING`으로 해소했고, 대기 중 폴링은 Redis `owners` 해시 + 단일 Lua `poll`로 DB 조회를 생략한다. |
+| **경량 PLG 관측성 & `traceId` 추적** | 로컬 단일 호스트 메모리 부담이 큰 ELK 대신 Prometheus + Loki + Promtail + Grafana를 별도 `compose.monitoring.yml`로 분리했다. `X-Request-Id`를 Gateway → Servlet MDC → Outbox(`V15`) → Kafka 헤더 → `notification-service` MDC까지 일관 전파한다. |
+| **React 데모 SPA (`frontend/`)** | Bulletproof React 단방향 계층으로 구성했다. JWT와 `Admission-Token`은 Web Storage 없이 메모리에만 보관하며, `Idempotency-Key` 재사용·`UNKNOWN` 제한 재조회·가짜 순번 없는 `rank` 폴링·`429`/`503`/`403`/`409` 상태별 복구를 시연한다. |
+
+---
+
+## 성능 실측 및 M4 튜닝 결과 (k6)
+
+모든 성능 설정값은 추측 대신 동일 환경(Windows JDK 17, k6 v2.4.0, WSL2 Docker PG 17·Redis 8·Redpanda v24.2.7)에서 기준선과 후보안을 통제 비교해 결정했다.
+
+### M4 60 VU 비교 (`slots=16, capacity=200`, 30초 연속 부하 · 종료 6.5초 후 드레인 집계)
+
+| 지표 | 기준선 (`pool=10, refund=5000ms`) | A1+B1 (`pool=20, refund=1000ms`) | **A1+A2+B1 (최종 적용)** | 변화 |
+| --- | ---: | ---: | ---: | --- |
+| 완료 결제 TPS | `224.9` | `254.1` | **`268.8`** | **+19.5%** (기준선 대비) |
+| `queue_poll` 중앙값 / p95 | `16.4 / 44.9 ms` | `13.0 / 36.4 ms` | **`7.3 / 28.5 ms`** | **-55% / -37%** |
+| 대기→입장(`wait_to_admit`) p95 | `243.0 ms` | `209.0 ms` | **`191.9 ms`** | **-21.0%** |
+| PostgreSQL CPU (60 VU 표본) | `2.13%` *(풀 10 포화)* | `16.88%` | **`8.33%`** | **A1+B1 대비 -50.7%** |
+| 미완료 환불(`REFUND_PENDING`) | `377건` | `0건` | **`0건`** | **전량 소진** |
+| 오류율 / 중복 결제 / 잔여 슬롯·입장권 | `0% / 0 / 0` | `0% / 0 / 0` | **`0% / 0 / 0`** | **정합성 100% 유지** |
+
+- **반영된 기본값** (`sealed-service/src/main/resources/application.yaml`):
+  - `spring.datasource.hikari.maximum-pool-size: 20`
+  - `payment.refund.interval-ms: 1000`
+  - Redis `owners` 해시 + 단일 Lua `poll` (A2 코드 적용)
+- **기타 주요 실측 요약**:
+  - **M4 429 정원 초과 스파이크(C1)** (`80 VU × 30s, capacity=50`): 진입 요청의 `57.7~59.7%`를 `429`로 안정 거절하면서 오류율 `0%`, 중복 결제·잔여 슬롯·미소비 입장권·`REFUND_PENDING` 모두 `0건` ([docs/m4-bench/README.md](docs/m4-bench/README.md))
+  - **M3-3 동시 등록 경합 수정**: 39,290건 완료 결제 재측정에서 `join`/`poll`/`pay` 오류 `8 → 0건(0%)`, 잔여 Redis 슬롯·미소비 입장권 `1~2 → 0건` ([docs/m3-3-bench/README.md](docs/m3-3-bench/README.md))
+  - **M2-P1 Outbox 비동기 릴레이**: 12 VU HTTP TPS `544.58 → 688.01`, 브로커 정지·복구 발행 지연 p95 `77.8s → 26.5s`, `idle in transaction` 최대 `약 6.83s → 0.0s` ([docs/m2-p1/results.md](docs/m2-p1/results.md))
+
+---
+
+## 주요 API
+
+`/api/auth/demo-*`, `/.well-known/jwks.json`, `/actuator/health`, `/actuator/prometheus`를 제외한 모든 API는 `Authorization: Bearer <token>` 헤더가 필요하다.
+
+| 구분 | 메서드 · 경로 | 설명 |
+| --- | --- | --- |
+| **인증** | `GET /.well-known/jwks.json` | RS256 공개키(JWKS) 조회 (`auth-service`) |
+| **데모 로그인** | `GET /api/auth/demo-accounts`, `POST /api/auth/demo-login` | `demo` 프로필 전용 화이트리스트 계정 조회 및 JWT 발급 |
+| **선물** | `POST /api/sealeds` | 선물 예약 (`Idempotency-Key` 헤더 필수, `201`) |
+| **선물** | `GET /api/sealeds/{id}`, `GET /api/sealeds/sent`, `GET /api/sealeds/received` | 상세 조회(`FOR SHARE` 공개 시각 판정) 및 커서 기반 목록 |
+| **선물** | `POST /api/sealeds/{id}/cancel` | 발신자 공개 전 취소 (`204`, 결제 완료 건은 비동기 환불 예약) |
+| **결제 대기열** | `POST` / `GET` / `DELETE /api/sealeds/{id}/payment-queue` | 대기열 진입·폴링(`rank`/입장권 반환)·이탈 (`429`/`503` 구분) |
+| **결제** | `POST /api/sealeds/{id}/payments`, `GET /api/sealeds/{id}/payments/{key}` | `Admission-Token` + `Idempotency-Key` 결제 승인 및 상태/영수증 복구 조회 |
+| **알림** | `GET /api/notifications`, `GET /api/notifications/unread-count`, `PATCH /api/notifications/{id}/read` | 커서 기반 알림 목록, 미확인 건수, 읽음 처리(`204`) |
+| **관측성** | `GET /actuator/health`, `GET /actuator/prometheus` | 각 서비스 상태(`show-details: never`) 및 Prometheus 메트릭 노출 |
+
+---
+
+## 로컬 실행 가이드
+
+JDK 17, Node.js 22+, Docker를 준비한다. 루트 `.env.example`을 참고해 `.env`에 PostgreSQL 계정을 설정하고, 각 서비스 프로세스에 `DB_USERNAME`, `DB_PASSWORD`, 그리고 `auth-service`용 RSA 키 경로(`JWT_PRIVATE_KEY` PKCS#8 PEM, `JWT_PUBLIC_KEY` X.509 PEM)를 지정한다. 실제 비밀값·개인 키·`.env`·`application-local.yaml`은 커밋하지 않는다.
+
+### 1. 인프라 실행 (PostgreSQL · Redis · Redpanda)
+
+```bash
+docker compose up -d
+```
+
+### 2. 백엔드 4개 서비스 실행 (각각 별도 터미널)
+
+데모 프론트엔드에서 원클릭 로그인을 사용하려면 `auth-service`를 `demo` 프로필로 실행한다.
+
+**Windows (PowerShell)**
+
+```powershell
+.\gradlew.bat :auth-service:bootRun --args='--spring.profiles.active=demo'
+.\gradlew.bat :sealed-service:bootRun
+.\gradlew.bat :notification-service:bootRun
+.\gradlew.bat :gateway:bootRun
+```
+
+**Linux / macOS**
+
+```bash
+./gradlew :auth-service:bootRun --args='--spring.profiles.active=demo'
 ./gradlew :sealed-service:bootRun
 ./gradlew :notification-service:bootRun
 ./gradlew :gateway:bootRun
 ```
 
-Gateway(8080)는 원본 Bearer 토큰을 sealed-service(8081) 또는 notification-service(8083)로 전달한다.
-Gateway와 두 API 서비스는 auth-service(8082)의 `/.well-known/jwks.json`으로 RS256 서명을 확인하고
-`iss=sealed-auth`, 만료 전인 `exp`, 양의 long 문자열 `sub`를 요구한다.
-주소는 `JWKS_URI`, `SEALED_URI`, `NOTIFICATION_URI`로 변경할 수 있다. 인증 서비스에 공개 로그인 API는 아직 없다.
-테스트는 임시 키와 테스트용 토큰을 사용한다.
+### 3. React 데모 프론트엔드 실행
 
-인증 실패 응답은 `application/problem+json`이다.
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-| 조건 | HTTP | code |
+- 기본 접속 주소: `http://localhost:5173` (Vite dev server가 `/api/*` → `http://localhost:8080`으로 프록시)
+- 외부 호스팅(Vercel 등) 전환 시 `VITE_API_BASE_URL` 환경변수로 API 오리진을 지정할 수 있다.
+
+### 4. PLG 모니터링 스택 실행 (선택)
+
+기존 `compose.yaml`과 분리된 `compose.monitoring.yml`을 오버레이로 기동한다.
+
+```bash
+docker compose -f compose.yaml -f compose.monitoring.yml up -d
+```
+
+- **Grafana**: `http://localhost:3000` (기본 계정 `admin` / `admin`, Prometheus·Loki 데이터소스와 HikariCP·HTTP RPS/p95·JVM 대시보드 자동 프로비저닝)
+- **Prometheus**: `http://localhost:9090` (호스트 `8080~8083`의 `/actuator/prometheus` 스크랩)
+- **Loki**: `http://localhost:3100` (Promtail이 `./logs/*.log`에서 `traceId` 포함 로그 수집)
+
+---
+
+## 검증 명령
+
+통합 테스트는 Testcontainers(PostgreSQL, Redis, Redpanda)가 접근 가능한 Docker 엔진이 필요하다.
+
+| 검증 범위 | Windows (PowerShell) | Linux / macOS |
 | --- | --- | --- |
-| 토큰 누락, 서명·만료·발급자·사용자 검증 실패, 정상 JWKS에 없는 키 | 401 | UNAUTHORIZED |
-| JWKS를 새로 조회해야 하는데 네트워크 또는 서버 장애로 검증 불가 | 503 | JWKS_UNAVAILABLE |
+| 전체 백엔드 테스트 | `.\gradlew.bat test` | `./gradlew test` |
+| 전체 빌드 (CI 동일) | `.\gradlew.bat build` | `./gradlew build` |
+| 모듈 단위 테스트 | `.\gradlew.bat :sealed-service:test` | `./gradlew :sealed-service:test` |
+| 프론트엔드 테스트 · 빌드 | `cd frontend; npm test; npm run build` | `cd frontend && npm test && npm run build` |
+| 모니터링 Compose 문법 검증 | `docker compose -f compose.yaml -f compose.monitoring.yml config --quiet` | `docker compose -f compose.yaml -f compose.monitoring.yml config --quiet` |
 
-각 프로세스에서 이미 캐시한 유효한 키로 검증할 수 있으면 장애 중에도 요청을 처리한다.
-캐시가 비었거나 만료된 경우에는 검증을 생략하지 않는다. 키 교체 시 같은 kid를 재사용하지 않는다.
-캐시 수명과 공개키 회전 정책은 이번 변경 범위에 포함하지 않았다.
+Docker 디스크 공간이 작은 환경에서는 테스트 브로커 전용 `TEST_REDPANDA_TMPFS=rw,size=8g` 환경변수를 사용할 수 있다.
 
-## API
+---
 
-모든 요청에 `Authorization: Bearer <token>`이 필요하다. 발신자는 검증된 sub에서 가져온다.
+## 참고 문서
 
-| 메서드와 경로 | 응답 |
-| --- | --- |
-| POST /api/sealeds | 201 예약 결과. Idempotency-Key 헤더 필수 |
-| GET /api/sealeds/{id} | 200 발신자 또는 수신자의 상세 조회 |
-| GET /api/sealeds/sent | 200 보낸 선물 목록 |
-| GET /api/sealeds/received | 200 받은 선물 목록 |
-| POST /api/sealeds/{id}/cancel | 204 발신자만 공개 전에 취소 가능. 재취소도 204 |
-
-예약 요청 예시
-
-```json
-{"recipientId":42,"title":"생일 축하해","content":"오늘을 기다렸어.","revealAt":"2099-03-01T00:00:00Z"}
-```
-
-- 수신자 ID는 양수만 검사한다. 사용자 실존 확인, 결제, 실물 상품, 알림은 M1에서 제외했다.
-- 멱등키는 공백 없는 ASCII 출력 문자 1~255자다. 같은 발신자·키·요청은 기존 선물을 반환한다.
-  요청이 다르거나 공개 후 취소하면 409다. 잘못된 입력은 400, 인증 실패는 401, 권한이 없거나 없어진 선물은 404다.
-- 목록은 생성 시각과 ID 내림차순이다. limit은 1~100(기본 20)이며 다음 페이지에는 마지막 행의
-  createdAt과 id를 각각 before, beforeId로 함께 전달한다. 목록에는 본문이 없다.
-- 상세 조회에서 발신자는 항상 본문을 볼 수 있다. 수신자는 공개 시각부터 볼 수 있고 취소된 선물은
-  메타데이터만 볼 수 있다. 자기 선물에는 발신자 권한이 우선한다. 상태는 SCHEDULED, REVEALED, CANCELED다.
-- 본문은 DB에 평문으로 저장한다. DB 접근 권한을 제한하고 요청·응답 본문과 SQL 바인드 값을 로그에 남기지 않는다.
-- 예약과 취소는 각각 Outbox에 이벤트를 기록한다. 공개는 DB 조회 시각으로 판단하며 알림 전달이 늦어져도 열람 권한에는 영향이 없다.
-
-## 동시성 및 본문 보호
-
-- 상세 조회는 PostgreSQL READ COMMITTED에서 권한이 있는 행을 먼저 `FOR SHARE`로 잠근다.
-  취소가 진행 중이면 그 트랜잭션 종료까지 대기한다. 잠금 후 별도 SELECT에서 현재 상태와 공개 시각을
-  재판정한다. 취소 커밋 시 수신자 본문은 비공개다. 롤백 후 공개 시각이 지났다면 열람할 수 있다.
-  공유 잠금을 위해 상세 조회는 쓰기 가능한 트랜잭션을 사용하며 잠금 경합 시 응답이 지연될 수 있다.
-- 목록은 잠금 없이 조회하므로 미커밋 취소의 이전 상태가 잠시 보일 수 있다. 목록 쿼리와
-  `GiftSummaryResponse`에는 본문 필드가 없다. 상세 및 예약 응답은 `GiftDetailResponse`를 사용한다.
-- 같은 발신자·키로 동시에 예약하면 동일 요청은 같은 ID로 201 두 건을 받는다. 서로 다른 요청에서는
-  한 건만 201이고 다른 요청은 409 `IDEMPOTENCY_KEY_CONFLICT`다. 선물과 예약 Outbox는 각 한 건이다.
-- MVC에서 처리한 DB 오류는 500 `DATABASE_ERROR`와 오류별 추적 ID를 반환한다. 애플리케이션 로그에는
-  추적 ID, 오류 코드, 예외 클래스, SQLState와 형식을 검증한 제약 이름만 기록한다. 원본 예외, 실패 행과
-  바인드 값은 제외한다. PostgreSQL 서버, 프록시 및 외부 관측 도구의 로그는 별도 관리가 필요하다.
-
-## M2 공개 알림
-
-기존 PostgreSQL 볼륨에서는 앱 계정이 접근 가능한 `notify_db`가 있는지 확인한다.
-없으면 DB를 먼저 생성한다. 알림 서비스가 Flyway V1으로 테이블을 만든다.
-브로커 주소는 `KAFKA_BOOTSTRAP_SERVERS`로 지정한다(기본 localhost:19092).
-
-| 요청 | JWT 수신자 기준 동작 |
-| --- | --- |
-| GET /api/notifications | ID 내림차순 배열. 다음 페이지는 마지막 ID를 beforeId로 전달한다. limit 기본 20, 허용 1~100 |
-| GET /api/notifications/unread-count | 미확인 건수 `{"count":1}` |
-| PATCH /api/notifications/{id}/read | 최초 읽음 시각 유지, 반복 성공 204, 타인 또는 없는 ID 404 |
-
-목록에는 id, giftId, notificationType, createdAt, readAt만 담는다. 제목과 본문은 선물 상세 API에서 확인한다.
-현재는 인앱 알림만 지원한다. FCM, 이메일, SSE는 후속 범위다.
-
-1. sealed-service V4의 `sealed_pending_reveal` 부분 인덱스로 미처리 대상을 찾고
-   `FOR UPDATE SKIP LOCKED`로 선점한다. `SealedGiftRevealed` Outbox를 기록한 뒤 조건을 재확인하며
-   `reveal_event_recorded_at`을 갱신한다. 두 변경은 함께 커밋하거나 함께 롤백한다. 이 시각은 발송 완료를 의미하지 않는다.
-   중단 중 쌓인 과거 대상도 재시작 후 처리한다.
-2. Relay는 giftId를 키로 `sealed-events`에 보낸다. ACK까지 DB 잠금을 유지한다.
-   실패 행은 재시도 순서를 뒤로 보내므로 발행 순서는 바뀔 수 있다.
-   V5의 `SELECT * FROM outbox_backlog`로 잔량과 실패 누적을 점검한다.
-   ACK 이후 DB 실패 시 중복 전송될 수 있다.
-3. `sealed-notification-v1` 그룹은 공개 이벤트만 알림으로 저장한다. 오프셋이 없으면 earliest부터 읽는다.
-   한 트랜잭션에서 (consumer, event_id)와 (recipient_id, gift_id, notification_type) 중복을 각각 차단한다.
-   손상 JSON과 미지원 버전은 즉시 `sealed-events-dlt`로 격리한다. DB·네트워크 등 일시 오류에는
-   기존 Blocking Retry(1초 간격 2회)를 적용한 뒤 지속 실패 시 격리한다. DLT 전송 실패 시 원본
-   오프셋을 확정하지 않아 처리가 지연될 수 있다. DLT와 소비 지연을 함께 모니터링한다.
-
-`reveal.enabled`로 폴링을 제어한다. `reveal.fixed-delay`와 `reveal.batch-size`는 미지정 시
-각각 `outbox.relay.fixed-delay`(기본 1000ms), `outbox.relay.batch-size`(기본 100)를 따른다.
-로컬 토픽은 기존 6개 파티션, 복제본 1개다. Producer·Consumer와 DB 풀은 기존 설정과 라이브러리
-기본값을 유지한다. 운영 성능은 미측정이다. 동일 부하에서 k6로 p95, 처리량, 오류율을 비교하고
-풀 대기와 잠금 시간, 공개부터 알림까지 지연, 소비 지연을 측정한 후 Relay 선점 분리와 설정 변경을 검토한다.
-
-## 검증
-
-`./gradlew build`로 전체 검증을 실행한다. Docker 공간이 부족한 환경에서는 테스트 전용 환경 변수
-`TEST_REDPANDA_TMPFS`에 Docker tmpfs 마운트 옵션을 지정할 수 있다. 운영 브로커에는 적용되지 않는다.
-검증 명령과 설계 근거는 [작업 지침](AGENTS.md)과 [의사결정 로그](docs/decisions.md)에 있다.
-
-### M1 보완 검증 기록 (2026-12-25)
-
-JDK 17과 Docker에서 아래 명령이 성공했다. 작은 Docker VFS 환경이라 sealed-service의 테스트를
-클래스별 JVM으로 분리하고 테스트 브로커에만 `TEST_REDPANDA_TMPFS=rw,size=8g`를 사용했다.
-
-```sh
-./gradlew :auth-service:test :gateway:test :sealed-service:test
-./gradlew build
-```
-
-JUnit XML 기준 인증 4건, Gateway 3건, 선물 서비스 30건으로 총 37건 통과(실패·오류·생략 0건).
-Gateway는 직전 모듈 테스트에서 실행되어 묶음 명령에서 UP-TO-DATE였다. 전체 build는 같은 결과를
-재사용했다. common-core 자체 테스트는 NO-SOURCE다. 검증 범위에는 취소 커밋·롤백 대기, 실제 DB
-제약 위반 로그, JWKS 장애와 캐시, 같은 키의 동시 POST가 포함된다. 부하 성능은 측정하지 않았다.
-
-### M2 검증 기록 (2026-12-25)
-
-JDK 17과 Docker에서 `./gradlew :auth-service:test :gateway:test :sealed-service:test :notification-service:test --continue`를 실행했다.
-인증 4건, Gateway 4건, 선물 38건, 알림 7건으로 총 53건 통과, 실패·오류·생략 0건이다.
-작은 Docker 환경에서 선물·알림 테스트 JVM을 클래스별로 분리하고 테스트 브로커에 위 tmpfs 옵션을 사용했다.
-`./gradlew build`는 성공했고 직전 테스트 결과를 재사용했다. common-core 자체 테스트는 NO-SOURCE다.
+- [AGENTS.md](AGENTS.md) — 저장소 작업 지침, TDD 및 성능 실측 원칙
+- [docs/decisions.md](docs/decisions.md) — M1~M4 아키텍처·성능·관측성 의사결정 및 실험 로그
+- [docs/study-roadmap.md](docs/study-roadmap.md) — 백엔드 6대 핵심 축 및 프론트엔드 연결 해설
+- [docs/m4-bench/README.md](docs/m4-bench/README.md) — M4 k6 비교(HikariCP · RefundWorker · Redis `owners` 폴링 · 429 스파이크)
+- [docs/m3-3-bench/README.md](docs/m3-3-bench/README.md) — M3-3 결제 대기열 k6 실측 및 동시 등록 경합 수정 재측정
+- [docs/m2-p1/results.md](docs/m2-p1/results.md) — M2-P1 Outbox 비동기 릴레이 전/후 벤치마크

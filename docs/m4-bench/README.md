@@ -1,6 +1,6 @@
 # M4 성능 튜닝 비교(HikariCP · RefundWorker) 및 429 스파이크 실측
 
-2026-12-28 KST · 기준 커밋 `ec770e49741ee1fa275b15c3b0a03e6f9e058d02` · 프로덕션 기본 설정 미변경 (승인 전 비교 실측)
+2026-12-28 KST · 측정 기준 커밋 `ec770e49741ee1fa275b15c3b0a03e6f9e058d02` · 기본값 반영 완료 (`sealed-service/src/main/resources/application.yaml`: `spring.datasource.hikari.maximum-pool-size=20`, `payment.refund.interval-ms=1000`, A2 코드 적용)
 
 ## 1. 목적 및 실험 설계
 
@@ -49,7 +49,7 @@
 | 60/80 VU 직후 PG 연결 / 메모리 / CPU | 11 / 167 MiB / 2.13% | 21 / 210 MiB / 11.75% | 21 / 214 MiB / 16.88% | 21 / 213 MiB / 2.99% |
 | 60/80 VU 직후 Redis 메모리 / CPU | 14.9 MiB / 0.18% | 17.6 MiB / 0.15% | 17.4 MiB / 0.16% | 17.4 MiB / 0.14% |
 
-## 3. 해석 및 권장 설정 제안 (승인 대기)
+## 3. 해석 및 설정 반영 내역
 
 1. **HikariCP `maximum-pool-size: 10 → 20` (A1 채택 권장, A2 보류)**:
    - 코드 변경 없이 풀을 20으로 늘리는 것만으로 30 VU 완료 결제 TPS가 `+14.8%`(248.6→285.5), 60 VU는 `+18.6%`(224.9→266.7) 상승했고, `queue_poll` p95(`-24.7~35.7%`), `wait_to_admit` p95(`-17.3~22.0%`), `pay` p95(`-5.9~8.5%`)가 모두 동반 개선되었다.
@@ -59,11 +59,10 @@
    - 실시간 환불 쓰기가 부하 구간 내에 분산되며 결제 TPS는 약 4.5% 낮아지고 결제 p95는 +3ms 수준에 그쳐, 환불 지연 해소 대비 비용이 매우 작다.
 3. **정원 초과(`429`) 백프레셔 검증 완료 (C1)**:
    - 80 VU가 `capacity=50`을 초과하는 스파이크에서도 진입의 59.7%(7,262건)를 `429`로 안정 거절(`queue_join` p95 60.2ms)하면서 오류율 0%, 중복 결제 0건, 잔여 슬롯·미소비 입장권 0건, `REFUND_PENDING` 0건을 유지했다.
-4. **제안 기본값 (사용자 승인 후 반영)**:
-   - `payment.queue.slots`: `1 → 16`
-   - `payment.queue.capacity`: `100 → 200` (단일 인스턴스 60 VU 기준 무거절, 과부하 보호가 우선이면 `100` 유지 가능)
-   - `spring.datasource.hikari.maximum-pool-size` (`sealed-service`): `10 → 20`
-   - `payment.refund.interval-ms`: `5000 → 1000`
+4. **기본값 반영 현황 (`chore/m4-finalize`)**:
+   - `spring.datasource.hikari.maximum-pool-size` (`sealed-service`): `10 → 20` (**반영 완료**)
+   - `payment.refund.interval-ms`: `5000 → 1000` (**반영 완료**)
+   - `payment.queue.slots` / `payment.queue.capacity`: 배포 환경별 부하 목표에 맞게 설정 주입 가능하도록 기존 기본값 유지 (단일 인스턴스 60 VU 무거절 기준 `slots=16, capacity=200` 검증 완료)
 
 ## 4. A2 추가 실험 — Redis `owners` 해시 + 단일 Lua `poll` (2026-12-28 KST)
 
@@ -92,6 +91,6 @@
 2. **A1 + A2 + B1 조합이 60 VU에서 최고 성능·최저 PG 부하**:
    - 동일 `pool=20, refund=1000ms` 조건에서 A2를 결합하면 60 VU 완료 결제 TPS가 `254.1 → 268.8`(+5.8%, 기준선 대비 **+19.5%**), 전체 HTTP TPS `1,871.9 → 2,039.3`, `wait_to_admit` p95 `209.0 → 191.9 ms`, `queue_poll` 중앙값/p95가 **`13.0/36.4 → 7.3/28.5 ms`**로 대폭 개선됐다.
    - 동시에 60 VU PG CPU 표본이 `16.88% → 8.33%`로 절반 이하로 줄었고, `owners` 해시 포함 잔여 Redis 키·입장권 누수 `0건`, 오류율 `0%`, `REFUND_PENDING` `0건`을 유지했다.
-3. **최종 반영 추천안 (승인 대기)**:
-   - 코드: **A2 유지** (`payment-queue.lua` `owners` + `poll`, `PaymentQueue.enter()`)
-   - 기본 설정(`sealed-service/src/main/resources/application.yaml`): `payment.queue.slots=16`, `payment.queue.capacity=200`, `spring.datasource.hikari.maximum-pool-size=20`, `payment.refund.interval-ms=1000`
+3. **최종 반영 내역**:
+   - 코드: **A2 유지** (`payment-queue.lua` `owners` + `poll`, `PaymentQueue.enter()`) — **반영 완료**
+   - 기본 설정(`sealed-service/src/main/resources/application.yaml`): `spring.datasource.hikari.maximum-pool-size=20`, `payment.refund.interval-ms=1000` — **반영 완료** (`payment.queue.slots`/`capacity`는 환경별 주입 유지, k6 검증값 `16`/`200`)

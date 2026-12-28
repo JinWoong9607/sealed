@@ -1,5 +1,7 @@
 package com.roqhrcl.sealed;
 
+import com.zaxxer.hikari.HikariDataSource;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +23,7 @@ import static org.assertj.core.api.Assertions.*;
 class InfrastructureTest {
     @Autowired ApplicationContext context;
     @Autowired KafkaTemplate<String,String> kafka;
+    @Autowired DataSource dataSource;
 
     @Test
     void producerFailureOmitsKeyAndBody(CapturedOutput logs) {
@@ -56,5 +59,15 @@ class InfrastructureTest {
                     && method.getAnnotation(Scheduled.class).scheduler().equals(
                             bean.equals("outboxRelay") ? "relayScheduler" : "revealSchedulerPool"));
         }
+    }
+
+    @Test
+    void appliesM4TunedDefaults() throws Exception {
+        assertThat(dataSource).isInstanceOf(HikariDataSource.class);
+        assertThat(((HikariDataSource) dataSource).getMaximumPoolSize()).isEqualTo(20);
+        assertThat(context.getEnvironment().getProperty("payment.refund.interval-ms", Long.class)).isEqualTo(1000L);
+        var poll = context.getType("refundReconciler").getDeclaredMethod("poll");
+        assertThat(context.getEnvironment().resolveRequiredPlaceholders(
+                poll.getAnnotation(Scheduled.class).fixedDelayString())).isEqualTo("1000");
     }
 }

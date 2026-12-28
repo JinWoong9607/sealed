@@ -25,7 +25,9 @@ class TestcontainersConfiguration {
     }
 
     // Owned by the test JVM (Ryuk cleanup), never stopped by a cached Spring context.
-    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+    // Multiple cached Spring contexts share one Postgres container with the production 20-connection pool default.
+    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+            .withCommand("postgres", "-c", "max_connections=300");
     private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:8").withExposedPorts(6379);
     private static final RedpandaContainer BROKER = broker();
 
