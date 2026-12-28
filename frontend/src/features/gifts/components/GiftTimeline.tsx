@@ -56,7 +56,9 @@ export function GiftTimeline({ gift, paymentStatus }: GiftTimelineProps) {
 
   return (
     <section className="card" aria-label="선물 타임라인">
-      <h2 style={{ margin: '0 0 14px', fontSize: '1.05rem' }}>선물 타임라인</h2>
+      <h2 className="section-title" style={{ marginBottom: 16 }}>
+        선물 타임라인
+      </h2>
       <ol className="timeline">
         {steps.map((step) => (
           <li key={step.label} className={`timeline__item timeline__item--${step.state}`}>

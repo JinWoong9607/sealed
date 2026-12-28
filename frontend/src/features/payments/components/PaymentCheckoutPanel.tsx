@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { TicketIcon } from '@/components/icons/SealIcons';
 import { createUuid } from '@/lib/uuid';
 import { ApiError } from '@/types/api';
 import { joinPaymentQueue, leavePaymentQueue, pollPaymentQueue } from '../api/payment-queue';
@@ -320,8 +321,8 @@ export function PaymentCheckoutPanel({
 
   return (
     <section className="card" aria-label="결제 대기열 및 결제">
-      <div className="page-header" style={{ marginBottom: 12 }}>
-        <h2 style={{ margin: 0, fontSize: '1.1rem' }}>결제 대기열 · 입장권 결제</h2>
+      <div className="page-header" style={{ marginBottom: 14 }}>
+        <h2 className="section-title">결제 대기열 · 입장권 결제</h2>
         {payment && <PaymentStatusBadge status={payment.status} />}
       </div>
 
@@ -346,9 +347,10 @@ export function PaymentCheckoutPanel({
       {queuePhase === 'waiting' && (
         <div className="queue-box">
           <p className="queue-box__metric">
+            <span className="pulse-dot" aria-hidden="true" />
             대기 순번: {rank !== null ? `${rank}번` : '확인 중'} · 경과 시간: {elapsedSec}초
           </p>
-          <p className="muted" style={{ margin: '4px 0 12px' }}>
+          <p className="muted" style={{ margin: '6px 0 12px' }}>
             서버에서 전달된 실제 대기 순번을 주기적으로 조회합니다.
           </p>
           <button type="button" className="btn btn--ghost" onClick={handleLeaveQueue}>
@@ -380,8 +382,11 @@ export function PaymentCheckoutPanel({
       )}
 
       {queuePhase === 'admitted' && admissionToken && (
-        <div className="queue-box">
-          <p className="queue-box__metric">입장권이 발급되었습니다 (메모리 보관 중)</p>
+        <div className="queue-box queue-box--ticket">
+          <p className="queue-box__metric">
+            <TicketIcon size={18} />
+            입장권이 발급되었습니다 (메모리 보관 중)
+          </p>
           <div className="form-actions" style={{ marginTop: 12, flexWrap: 'wrap' }}>
             <label htmlFor="paymentAmount" className="muted">
               결제 금액

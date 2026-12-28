@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ArrowRightIcon, WaxSealIcon } from '@/components/icons/SealIcons';
 import { useAuth } from '@/lib/auth';
 import { ApiError } from '@/types/api';
 import { demoLogin } from '../api/demo-login';
@@ -62,48 +63,75 @@ export function DemoLoginForm({ onSuccess }: DemoLoginFormProps) {
 
   return (
     <div className="card auth-card">
-      <h1 className="page-title">Sealed 데모 로그인</h1>
+      <div className="auth-hero">
+        <WaxSealIcon size={42} />
+        <div>
+          <span className="auth-eyebrow">Time-Sealed Gift Service</span>
+          <h1 className="page-title">Sealed 데모 로그인</h1>
+        </div>
+      </div>
       <p className="page-subtitle">
-        미리 정의된 테스트 계정 중 하나를 선택해 JWT 세션을 시작하세요. 토큰은 메모리에만 보관됩니다.
+        미리 정의된 발신자·수신자 테스트 계정 중 하나를 선택해 세션을 시작하세요.
       </p>
 
       {authNotice && (
-        <div role="alert" className="alert alert--error">
+        <div role="alert" className="alert alert--error" style={{ marginTop: 16 }}>
           {authNotice}
         </div>
       )}
 
       {error && (
-        <div role="alert" className="alert alert--error">
+        <div role="alert" className="alert alert--error" style={{ marginTop: 16 }}>
           {error}
         </div>
       )}
 
       {loadingAccounts ? (
-        <p className="muted">데모 계정 목록을 불러오는 중...</p>
+        <p className="muted" style={{ marginTop: 20 }}>
+          데모 계정 목록을 불러오는 중...
+        </p>
       ) : (
         <div className="account-list">
-          {accounts.map((acc) => (
-            <button
-              key={acc.account}
-              type="button"
-              className="account-btn"
-              disabled={submittingKey !== null}
-              onClick={() => handleLogin(acc.account)}
-            >
-              <span>
-                <span className="account-btn__title">{acc.displayName}</span>
-                <span className="account-btn__meta">
-                  계정: {acc.account} · 역할: {acc.role} · ID #{acc.userId}
+          {accounts.map((acc) => {
+            const isSender = acc.role === 'SENDER';
+            return (
+              <button
+                key={acc.account}
+                type="button"
+                className="account-btn"
+                disabled={submittingKey !== null}
+                onClick={() => handleLogin(acc.account)}
+              >
+                <span className="account-btn__left">
+                  <span
+                    className={`account-btn__role-dot ${
+                      isSender ? 'account-btn__role-dot--sender' : 'account-btn__role-dot--recipient'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {isSender ? '발신' : '수신'}
+                  </span>
+                  <span>
+                    <span className="account-btn__title">{acc.displayName}</span>
+                    <span className="account-btn__meta">
+                      {acc.account} · {acc.role} · ID #{acc.userId}
+                    </span>
+                  </span>
                 </span>
-              </span>
-              <span className="btn btn--primary">
-                {submittingKey === acc.account ? '로그인 중...' : '로그인'}
-              </span>
-            </button>
-          ))}
+                <span className="btn btn--primary">
+                  {submittingKey === acc.account ? '로그인 중...' : '입장'}
+                  <ArrowRightIcon size={14} />
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
+
+      <div className="auth-security-note">
+        <span>JWT 메모리 전용 보관 (Web Storage 미사용)</span>
+        <span>demo 프로필 전용</span>
+      </div>
     </div>
   );
 }

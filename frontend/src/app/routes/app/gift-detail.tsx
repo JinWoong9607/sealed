@@ -107,26 +107,28 @@ export function GiftDetailRoute() {
         </div>
       ) : (
         gift && (
-          <div className="stack">
-            <GiftDetailCard
-              gift={gift}
-              viewerId={viewerId}
-              canceling={canceling}
-              cancelError={cancelError}
-              onCancel={() => void handleCancel()}
-            />
+          <div className="detail-grid">
+            <div className="stack">
+              <GiftDetailCard
+                gift={gift}
+                viewerId={viewerId}
+                canceling={canceling}
+                cancelError={cancelError}
+                onCancel={() => void handleCancel()}
+              />
+
+              {isSender && (
+                <PaymentCheckoutPanel
+                  giftId={gift.id}
+                  giftStatus={gift.status}
+                  externalPayment={payment}
+                  externalPaymentKey={paymentKey}
+                  onPaymentChange={handlePaymentChange}
+                />
+              )}
+            </div>
 
             <GiftTimeline gift={gift} paymentStatus={payment?.status ?? null} />
-
-            {isSender && (
-              <PaymentCheckoutPanel
-                giftId={gift.id}
-                giftStatus={gift.status}
-                externalPayment={payment}
-                externalPaymentKey={paymentKey}
-                onPaymentChange={handlePaymentChange}
-              />
-            )}
           </div>
         )
       )}

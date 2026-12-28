@@ -95,20 +95,37 @@ export function CreateGiftForm({ defaultRecipientId }: CreateGiftFormProps) {
       )}
 
       <form className="form-grid" onSubmit={handleSubmit}>
-        <div className="field">
-          <label htmlFor="recipientId">수신자 ID</label>
-          <input
-            id="recipientId"
-            name="recipientId"
-            type="number"
-            min={1}
-            required
-            value={recipientId}
-            onChange={(e) => {
-              setRecipientId(e.target.value);
-              resetIdempotencyKey();
-            }}
-          />
+        <div className="form-row">
+          <div className="field">
+            <label htmlFor="recipientId">수신자 ID</label>
+            <input
+              id="recipientId"
+              name="recipientId"
+              type="number"
+              min={1}
+              required
+              value={recipientId}
+              onChange={(e) => {
+                setRecipientId(e.target.value);
+                resetIdempotencyKey();
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="revealAt">공개 시각</label>
+            <input
+              id="revealAt"
+              name="revealAt"
+              type="datetime-local"
+              required
+              value={revealAt}
+              onChange={(e) => {
+                setRevealAt(e.target.value);
+                resetIdempotencyKey();
+              }}
+            />
+          </div>
         </div>
 
         <div className="field">
@@ -117,6 +134,7 @@ export function CreateGiftForm({ defaultRecipientId }: CreateGiftFormProps) {
             id="title"
             name="title"
             type="text"
+            placeholder="예: 1년 뒤 너에게 보내는 편지"
             required
             value={title}
             onChange={(e) => {
@@ -131,25 +149,11 @@ export function CreateGiftForm({ defaultRecipientId }: CreateGiftFormProps) {
           <textarea
             id="content"
             name="content"
+            placeholder="공개 시각이 될 때까지 수신자에게 봉인되어 보관됩니다."
             required
             value={content}
             onChange={(e) => {
               setContent(e.target.value);
-              resetIdempotencyKey();
-            }}
-          />
-        </div>
-
-        <div className="field">
-          <label htmlFor="revealAt">공개 시각</label>
-          <input
-            id="revealAt"
-            name="revealAt"
-            type="datetime-local"
-            required
-            value={revealAt}
-            onChange={(e) => {
-              setRevealAt(e.target.value);
               resetIdempotencyKey();
             }}
           />

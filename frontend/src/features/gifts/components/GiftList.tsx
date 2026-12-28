@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { LockEnvelopeIcon } from '@/components/icons/SealIcons';
 import { formatTimestamp } from '@/lib/date';
 import { ApiError } from '@/types/api';
 import { getGifts } from '../api/get-gifts';
@@ -70,9 +71,10 @@ export function GiftList() {
       {loading ? (
         <p className="muted">목록을 불러오는 중...</p>
       ) : gifts.length === 0 ? (
-        <p className="muted">
-          {tab === 'sent' ? '보낸 선물이 아직 없습니다.' : '받은 선물이 아직 없습니다.'}
-        </p>
+        <div className="empty-state">
+          <LockEnvelopeIcon size={44} />
+          <p>{tab === 'sent' ? '보낸 선물이 아직 없습니다.' : '받은 선물이 아직 없습니다.'}</p>
+        </div>
       ) : (
         <ul className="gift-list">
           {gifts.map((gift) => (

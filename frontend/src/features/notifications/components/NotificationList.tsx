@@ -74,7 +74,10 @@ export function NotificationList({ onUnreadChange }: { onUnreadChange?: () => vo
       ) : (
         <ul className="gift-list">
           {items.map((item) => (
-            <li key={item.id} className="gift-item">
+            <li
+              key={item.id}
+              className={item.readAt ? 'gift-item' : 'gift-item gift-item--unread'}
+            >
               <div>
                 <p className="gift-item__title" style={{ fontWeight: 600 }}>
                   {item.notificationType === 'GIFT_REVEALED'

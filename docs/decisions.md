@@ -190,3 +190,4 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
   - **Green**: `payments`·`notifications`·선물 상세/타임라인/취소 구현 후 `cd frontend; npm test; npm run build` → 4파일 11통과 0실패, `tsc -b && vite build` 성공.
   - **리팩토링 및 재검증**: 중복 날짜 포맷을 `src/lib/date.ts`로 추출하고 결제 응답 유실(네트워크 오류) 복구 테스트 1건 추가 후 `cd frontend; npm test; npm run build` → **4파일 12통과 0실패**, `tsc -b && vite build` 성공.
   - **미검증 범위**: 백엔드 미변경에 따른 Gradle 전체/모듈 빌드, 실제 브라우저·컨테이너 연동 E2E 및 k6 부하 테스트.
+- **후속 UI 보완 및 학습 로드맵 추가 (2026-12-28)**: `frontend/`에 Warm Wax-Seal 스타일·반응형 CSS(하단 고정 탭 바 포함)를 적용하고 백엔드 포트폴리오 관점의 코드베이스 학습 로드맵([docs/study-roadmap.md](study-roadmap.md))을 추가했다. `cd frontend; npm test; npm run build` 재검증 → 4파일 12통과 0실패, `tsc -b && vite build` 성공(1.03s). 백엔드·성능 미변경.
