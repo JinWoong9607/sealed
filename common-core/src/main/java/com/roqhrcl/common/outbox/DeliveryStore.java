@@ -7,7 +7,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 final class DeliveryStore {
-    record Claim(long id, UUID token, String topic, String key, String body, int attempts) {}
+    record Claim(long id, UUID token, String topic, String key, String body, int attempts, String traceId) {}
 
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
@@ -43,9 +43,9 @@ final class DeliveryStore {
                 UPDATE outbox o SET status='CLAIMED',claim_token=gen_random_uuid(),
                     claimed_at=statement_timestamp(),lease_until=statement_timestamp()+? * interval '1 millisecond'
                 FROM candidates WHERE o.id=candidates.id
-                RETURNING o.id,o.claim_token,o.topic,o.aggregate_id,o.payload::text,o.attempts
+                RETURNING o.id,o.claim_token,o.topic,o.aggregate_id,o.payload::text,o.attempts,o.trace_id
                 """, (r,i) -> new Claim(r.getLong(1),r.getObject(2,UUID.class),r.getString(3),
-                        r.getString(4),r.getString(5),r.getInt(6)),limit,leaseMs);
+                        r.getString(4),r.getString(5),r.getInt(6),r.getString(7)),limit,leaseMs);
         });
     }
 

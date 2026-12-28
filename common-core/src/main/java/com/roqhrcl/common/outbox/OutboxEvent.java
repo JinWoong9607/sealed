@@ -46,10 +46,18 @@ public class OutboxEvent {
     private String lastError;
     private Instant lastFailedAt;
 
+    @Column(length = 64)
+    private String traceId;
+
     protected OutboxEvent() {}
 
     public OutboxEvent(UUID eventId, String aggregateId, String eventType,
                        String topic, String payload, Instant occurredAt, long sequence) {
+        this(eventId, aggregateId, eventType, topic, payload, occurredAt, sequence, null);
+    }
+
+    public OutboxEvent(UUID eventId, String aggregateId, String eventType,
+                       String topic, String payload, Instant occurredAt, long sequence, String traceId) {
         this.eventId = eventId;
         this.aggregateId = aggregateId;
         this.eventType = eventType;
@@ -58,6 +66,7 @@ public class OutboxEvent {
         this.occurredAt = occurredAt;
         this.nextAttemptAt = occurredAt;
         this.aggregateSequence = sequence;
+        this.traceId = traceId;
     }
 
     public Long getId() { return id; }
@@ -70,5 +79,6 @@ public class OutboxEvent {
     public Instant getPublishedAt() { return publishedAt; }
     public int getAttempts() { return attempts; }
     public String getLastError() { return lastError; }
+    public String getTraceId() { return traceId; }
 
 }

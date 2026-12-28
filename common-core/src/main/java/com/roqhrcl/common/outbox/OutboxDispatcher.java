@@ -1,6 +1,9 @@
 package com.roqhrcl.common.outbox;
 
+import com.roqhrcl.common.observability.RequestTrace;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.kafka.core.KafkaTemplate;
 
 /** A timeout reports an uncertain outcome. Keep the slot until the original send resolves. */
@@ -25,8 +28,7 @@ final class OutboxDispatcher {
         if (!slots.tryAcquire()) throw new IllegalStateException("Claim exceeds available slots");
         try {
             // Metadata lookup can block inside send(). Never hold a transaction here.
-            var delivery = CompletableFuture.supplyAsync(
-                    () -> kafka.send(claim.topic(), claim.key(), claim.body()), executor)
+            var delivery = CompletableFuture.supplyAsync(() -> dispatch(claim), executor)
                     .thenCompose(future -> future);
             delivery.whenComplete((ack, error) -> slots.release());
             delivery.copy().orTimeout(10, TimeUnit.SECONDS)
@@ -35,5 +37,14 @@ final class OutboxDispatcher {
             slots.release();
             results.add(new Result(claim, rejected));
         }
+    }
+
+    private CompletableFuture<?> dispatch(DeliveryStore.Claim claim) {
+        if (claim.traceId() == null) {
+            return kafka.send(claim.topic(), claim.key(), claim.body());
+        }
+        var record = new ProducerRecord<String, String>(claim.topic(), claim.key(), claim.body());
+        record.headers().add(RequestTrace.HEADER, claim.traceId().getBytes(StandardCharsets.UTF_8));
+        return kafka.send(record);
     }
 }

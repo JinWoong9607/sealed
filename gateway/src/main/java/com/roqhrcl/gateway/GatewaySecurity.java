@@ -40,6 +40,7 @@ class GatewaySecurity {
                 .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
                 .requestCache(cache -> cache.disable())
                 .authorizeExchange(routes -> routes
+                        .pathMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll()
                         .pathMatchers(HttpMethod.POST, "/api/auth/demo-login").permitAll()
                         .pathMatchers(HttpMethod.GET, "/api/auth/demo-accounts").permitAll()
                         .anyExchange().authenticated())

@@ -205,3 +205,18 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
 - **A2 (Redis `owners` 해시 + 단일 Lua `poll`, TDD 및 k6 비교)**:
   - **TDD**: `PaymentApiTest.waitingPollAvoidsDatabaseReadWhileEnforcingOwnership` 작성 후 `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :sealed-service:test --tests "*PaymentApiTest.waitingPollAvoidsDatabaseReadWhileEnforcingOwnership" --rerun` Red 1실패(`TimeoutException` — `sealed_gifts` 잠금 대기) → `payment-queue.lua` + `PaymentQueue.enter()` 구현 후 `:sealed-service:test --tests "*PaymentApiTest" --rerun` Green 29통과 0실패.
   - **k6 비교**: A2 단독(`pool=10`)은 `slots=16`의 DB 동시 수요를 감당 못해 30/60 VU TPS `199.4/211.6`에 그쳤다. 반면 **A1+A2+B1(`pool=20, refund=1000ms`)** 조합은 동일 조건 A1+B1 대비 60 VU 완료 결제 TPS `254.1 → 268.8`(기준 대비 +19.5%), `wait_to_admit` p95 `209.0 → 191.9 ms`, `queue_poll` med/p95 `13.0/36.4 → 7.3/28.5 ms`, PG CPU `16.88% → 8.33%`로 개선됐고, A2+C1 80 VU 스파이크(`159.2 TPS`, 429 57.7%, `queue_poll` med `21.9 → 10.2 ms`) 포함 전 구간 오류율 **0%**, `dupNonFailed=0`, `owners`/슬롯/입장권/`REFUND_PENDING` **0건**을 확인했다. 기본 설정 반영은 사용자 승인 대기.
+
+### 2026-12-28 M4 경량 PLG 관측성 스택 및 `X-Request-Id` / MDC 추적 구현
+
+- **ELK 대신 PLG(Prometheus + Loki + Promtail + Grafana) 선택 근거**:
+  - 로컬 단일 PC/소규모 데모 환경에서 Elasticsearch + Logstash(ELK)는 JVM 힙과 풀텍스트 역색인 메모리 비용이 커 백엔드 4개 서비스·PostgreSQL·Redis·Redpanda와 공존하기 부담스럽다.
+  - Loki는 로그 본문 풀텍스트 인덱싱 대신 라벨(`service`, `level`)과 구조화 메타데이터(`traceId`)만 인덱싱해 메모리 점유가 작고, Prometheus(`/actuator/prometheus`)와 같은 Grafana UI에서 메트릭(HikariCP·HTTP RPS/p95·JVM 힙/GC)과 `traceId` 기반 로그를 함께 조회할 수 있다.
+  - 기존 `compose.yaml`을 수정하지 않고 `compose.monitoring.yml` + `infra/monitoring/`로 분리해, 기능 개발·테스트 시에는 모니터링 오버헤드 없이 기존 스택만 띄울 수 있게 했다.
+- **보안 및 추적 설계**:
+  - 4개 서비스(`gateway`, `auth-service`, `sealed-service`, `notification-service`)에 Actuator + Micrometer Prometheus를 추가하되, 최소 노출 원칙에 따라 `GET /actuator/health`, `/actuator/health/**`, `/actuator/prometheus`만 허용(`show-details: never`)하고 나머지 API·메서드는 기존 JWT 인증(`401`/`503`)을 유지했다.
+  - `RequestTrace`는 `X-Request-Id`를 `[a-zA-Z0-9._-]{1,64}`로 정규화·검증(CRLF 로그 인젝션 차단)하고, `Gateway` `RequestIdFilter` → Servlet `RequestTraceFilter`(MDC `traceId`) → `OutboxWriter`/`V15__outbox_trace_id.sql` → `OutboxDispatcher`(Kafka `X-Request-Id` 헤더) → `NotificationConsumer`(MDC `traceId`)까지 연결했다. 선물 본문·JWT·비밀값 로깅 금지(M1 원칙)를 유지한다.
+- **변경 전 → 후**: 관측성 테스트 0 → 8건 추가(모듈당 2건), Flyway `sealed-service` V14 → V15, 모니터링 Compose 0 → 1개(`compose.monitoring.yml` + Grafana 대시보드 1종). 성능 설정 변경이 없어 k6는 미측정.
+- **검증 (Red → Green)**:
+  - **Red**: `GatewayObservabilityTest`, `AuthObservabilityTest`, `ObservabilityTest`, `NotificationObservabilityTest` 작성 후 실행 → 4개 모듈 총 8건 중 8실패(Actuator 401/404, `X-Request-Id` 헤더·Outbox `trace_id`·소비자 MDC 미구현).
+  - **Green**: `common-core` 추적/Outbox 전파·Actuator 설정·V15 적용 후 `.\gradlew.bat test --rerun` 실행 시 `ObservabilityTest`가 `OutboxRelayTest`의 공유 토픽(`RELAY`)과 충돌해 1건 실패 → 전용 토픽(`outbox-trace-test`) 분리 후 `.\gradlew.bat test` 재실행 → **`auth-service` 10, `gateway` 9, `sealed-service` 86, `notification-service` 11, 총 116통과 0실패·오류·생략**(`common-core:test`는 `NO-SOURCE`).
+  - **Compose 검증**: `docker compose -f compose.yaml -f compose.monitoring.yml config --quiet` 통과(`COMPOSE_CONFIG_OK`). 모니터링 컨테이너 실제 기동·스크랩 확인 및 k6는 이번 범위 외 미실행.
