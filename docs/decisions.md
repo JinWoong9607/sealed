@@ -129,3 +129,17 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
   - `PaymentApiTest`는 기존 M3-2 `pay` 흐름을 `withoutToken`(재전송·오류 검증)과 `submit(admit(id), ...)`(신규 결제)로 정비하고, `rejectsMissingOtherGiftOtherUserAndConsumedToken`, `redisUnavailableOnlyBlocksEntry`, `dbExpiryDoesNotStrandSlot`, `expiredWaiterAndConcurrentPromotion`, `leaveWhileRegisteringRevokesLateInsert`, `lostCompensationEventuallyReleases`, `failedRefundDoesNotBlockNextAndConcurrentRetryIsIdempotent`까지 26/26 통과했다.
   - 초기 전체 실행에서 WSL2의 `systemd-timesyncd`와 `hv_utils` 충돌로 ±30초 시계 점프가 발생해 시계 의존 테스트(`GiftApiTest.invalidRequestsAndConflictingReplay`, `OutboxRelayTest`, `RelayRecoveryTest`, `redisUnavailableOnlyBlocksEntry`)가 환경 오류로 실패했다. 테스트 동안만 WSL2 시계를 호스트 RTC와 동기화·고정(종료 후 복원)하고 `.\gradlew.bat :sealed-service:test :gateway:test --rerun`을 실행한 결과 `sealed-service` 82건(실패·오류·생략 0), `gateway` 5건(실패·오류·생략 0), 합계 87건 통과를 JUnit XML로 확인했다.
   - 미검증 범위: 전체 `./gradlew build`, `:auth-service:test`, `:notification-service:test`, M4 k6 부하·성능 측정은 이번 작업 범위에서 제외해 미측정이다.
+
+### 2026-12-27 M3-3 k6 부하 비교 (`slots=1` 기준 vs `slots=8, 16` 후보)
+
+- **스크립트·설계 문서·결과 파일**: [docs/m3-3-bench/README.md](m3-3-bench/README.md), [docs/m3-3-bench/load.js](m3-3-bench/load.js), 결과 원본 `build/m33bench/results.json`(로컬 임시). 커밋 `8e4442c`, Windows JDK 17.0.16, k6 v2.4.0, WSL2 Docker(PostgreSQL 17, Redis 8, Redpanda v24.2.7, 측정 중 시계 고정 후 복원), Gateway(`18080`) + Auth + Sealed 3개 JAR. 프로덕션 기본 설정은 변경하지 않았다.
+- **부하 시나리오**: 설정별 5 VU 5초 워밍업 및 DB/Redis 초기화 후 `10 / 30 / 60 VU` 각 30초 연속 실행(`선물 생성 → 대기열 진입·20ms 폴링 → 결제 → 10% 취소·환불`).
+- **기준(`slots=1, capacity=100`) → 후보(`slots=8, capacity=200` / `slots=16, capacity=200`) 비교**:
+  - 10 VU: 완료 결제 TPS `37.0 → 214.7 / 232.0`, 대기→입장 p95 `291 → 36 / 21 ms`, 결제 p95 `22.4 → 26.7 / 30.0 ms`, 폴링 건수 `11,267 → 2,680 / 0`, 429 `0건`.
+  - 30 VU: 완료 결제 TPS `37.6 → 232.6 / 255.7`, 대기→입장 p95 `842 → 119 / 88 ms`, 결제 p95 `19.2 → 33.2 / 61.8 ms`, 폴링 건수 `36,830 → 23,454 / 7,549`, 429 `0건`.
+  - 60 VU: 완료 결제 TPS `33.3 → 126.0 / 200.1`, 대기→입장 p95 `1,895 → 806 / 294 ms`, 결제 p95 `23.0 → 65.8 / 70.4 ms`, 폴링 건수 `72,145 → 45,500 / 30,976`, 429 `0건`.
+  - 자원 표본(`docker stats`, 60 VU 종료 직후): PG CPU `1.98% → 11.52% / 20.37%`(메모리 `141 → 174 / 186 MiB`), Redis CPU `0.12~0.19%`(메모리 `9.8~12 MiB`), PG 연결 수 `11`(HikariCP 기본 10 + 측정 세션 1).
+- **정합성·오류·발견된 병목**:
+  - 전체 40,625건 완료 결제에서 중복 비실패 결제(`dupNonFailed`) **0건**, `create`/`pay`/`cancel` 오류율 **0%**.
+  - **동시 등록 경합 오류 발견**: `slots=8`(총 4건: 10 VU `join` 1건 0.015%, 60 VU `poll` 3건 0.007%)과 `slots=16`(총 4건: 30 VU `join` 1건·`poll` 1건, 60 VU `poll` 2건)에서 희귀 오류가 발생해 종료 후 미소비 입장권(`1~2건`) 및 잔여 Redis 슬롯(`1건`)이 남았다. 동일 `(gift_id, token)`에 대한 동시 `register()` 호출 시 `payment_admissions`의 `token UNIQUE` 충돌 또는 경합 처리 보완 후보로 식별했다.
+  - **폴링·풀·환불 상한 확인**: 60 VU에서 대기 VU의 `GET /payment-queue`가 매번 `checkOwner` DB 조회를 수행해 기본 HikariCP 풀(10)과 경합하며 `paidTps`가 하락했고(`slots=8`: 232.6→126.0, `slots=16`: 255.7→200.1), `slots=16`에서는 환불 발생률(약 23건/초)이 `RefundWorker` 기본 상한(100건/5초 = 20건/초)을 초과해 종료 6.5초 뒤 `REFUND_PENDING` 395건이 남았다. 설정 변경 및 코드 수정은 승인 전 보류한다.
