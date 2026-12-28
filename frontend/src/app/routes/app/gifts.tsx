@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom';
-import { AppLayout } from '@/components/layouts/AppLayout';
+import { AuthedLayout } from '@/app/components/AuthedLayout';
 import { GiftList } from '@/features/gifts';
 
 export function GiftsRoute() {
   return (
-    <AppLayout>
+    <AuthedLayout>
       <div className="page-header">
         <div>
           <h1 className="page-title">선물함</h1>
@@ -15,6 +15,6 @@ export function GiftsRoute() {
         </Link>
       </div>
       <GiftList />
-    </AppLayout>
+    </AuthedLayout>
   );
 }

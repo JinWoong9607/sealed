@@ -40,7 +40,7 @@ class PaymentQueue {
         this.slots = slots;
         this.waitMs = waitMs;
         this.admitMs = admitMs;
-        keys = List.of("waiting", "expiry", "active", "tokens", "sequence").stream()
+        keys = List.of("waiting", "expiry", "active", "tokens", "sequence", "owners").stream()
                 .map(prefix::concat).toList();
     }
 
@@ -76,18 +76,30 @@ class PaymentQueue {
     }
 
     Entry enter(long sender, long gift, boolean join) {
-        checkOwner(sender, gift, join);
         String member = Long.toString(gift);
+        String owner = Long.toString(sender);
+        String value;
         if (join) {
+            checkOwner(sender, gift, true);
             var expired = db.queryForList("""
                     DELETE FROM payment_admissions WHERE gift_id=? AND expires_at<=clock_timestamp()
                     RETURNING token::text
                     """, String.class, gift);
             expired.forEach(old -> execute("release", member, old));
-            if ("FULL".equals(execute("join", member, ""))) throw new BusinessException(QUEUE_FULL);
+            if ("FULL".equals(execute("join", member, owner))) throw new BusinessException(QUEUE_FULL);
+            promote();
+            value = execute("get", member, "");
+        } else {
+            value = execute("poll", member, owner);
+            if ("UNVERIFIED".equals(value)) {
+                checkOwner(sender, gift, false);
+                promote();
+                value = execute("get", member, "");
+            } else if ("PROMOTE".equals(value)) {
+                promote();
+                value = execute("get", member, "");
+            }
         }
-        promote();
-        String value = execute("get", member, "");
         if ("NONE".equals(value)) throw new BusinessException(PAYMENT_CONFLICT);
         if (!value.contains("-")) return new Entry("WAITING", Long.valueOf(value), null);
         if (!valid(gift, value)) {

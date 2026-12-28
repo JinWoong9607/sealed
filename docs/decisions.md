@@ -178,6 +178,34 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
   - **프론트엔드 Red → Green**: `cd frontend; npm test` 최초 실행 시 모듈 부재 2스위트 실패(Red) → Bulletproof React 구현 후 `npm test` 2스위트 5통과 0실패(Green, 중간 테스트 쿼리 2건 및 `vite-env.d.ts` 보정 후 재검증), `npm run build`(`tsc -b && vite build`) 성공.
   - **미검증 범위**: 전체 `./gradlew build`, `:sealed-service:test`, `:notification-service:test`, 실제 브라우저 기동 E2E 및 k6 부하는 이번 작업 범위에서 제외해 미실행.
 
+### 2026-12-28 M4 웹 체크아웃·취소/환불·공개/알림 프론트엔드 구현
+
+- **선택과 근거**:
+  - **대기열 폴링과 백프레셔 안내 (`features/payments`)**: `POST/GET/DELETE /api/sealeds/{id}/payment-queue`를 연결하고, 대기 중에는 서버 응답 `rank`만 그대로 표시하며 클라이언트에서는 경과 시간 타이머만 갱신해 가짜 순번 감소를 금지했다. `429`(정원 초과)는 연속 재시도 상한(기본 3회)과 잔여 횟수를 안내하고, `503`(이용 불가)은 별도 장애 상태로 구분한다.
+  - **입장권 메모리 격리·결제 멱등성·`UNKNOWN` 복구**: 대기열이 반환한 `Admission-Token`은 체크아웃 컴포넌트 메모리에만 보관하고 Web Storage에 쓰지 않는다. 결제 요청 시 `Idempotency-Key` UUID를 1회 발급해 고정하고, 응답 유실(네트워크 오류·5xx)이나 `PROCESSING`/`UNKNOWN` 수신 시 새 키를 만들지 않고 기존 키로 `GET /api/sealeds/{id}/payments/{key}`를 제한 횟수(기본 5회) 재조회한다. `FAILED`로 확정된 경우에만 사용자의 명시적 재결제 버튼에서 새 멱등키를 발급하고 대기열에 재입장하며, `403`(입장권 만료/무효)과 `409`(상태 충돌/중복)를 구분 안내한다.
+  - **취소/환불·공개 잠금·알림·타임라인 (`features/gifts`, `features/notifications`, `app/`)**: Bulletproof React 단방향 경계를 유지하기 위해 `app/components/AuthedLayout.tsx`에서 공유 `AppLayout`과 알림 안 읽은 수 배지를 조합했다. 선물 상세(`/gifts/:giftId`)에서 생성·결제/환불·공개/취소 타임라인, 공개 전 취소(`POST /api/sealeds/{id}/cancel`) 후 결제 키 기준 `REFUND_PENDING`→`REFUNDED` 조회, 수신자 공개 전 본문 잠금 및 공개 후 본문 확인을 지원한다. `/notifications`에서 알림 목록·안 읽은 수·읽음 처리(`PATCH /api/notifications/{id}/read`)를 연결했다. 백엔드 코드·설정은 변경하지 않았다.
+- **변경 전 → 후**: `frontend/` feature 슬라이스 2 → 4개(`payments`, `notifications` 추가), 라우트 3 → 5개(`/gifts/:giftId`, `/notifications` 추가), Vitest 테스트 5 → 12건. 백엔드 및 성능 설정 변경이 없어 Gradle 빌드·k6는 미실행.
+- **검증 (Red → Green → 리팩토링)**:
+  - **Red**: `src/features/payments/__tests__/checkout.test.tsx`, `src/app/__tests__/checkout-and-notifications.test.tsx` 작성 후 `cd frontend; npm test` 실행 → 2개 신규 스위트 실패(모듈 부재 1스위트 + 선물 상세 링크 부재 2건 실패).
+  - **Green**: `payments`·`notifications`·선물 상세/타임라인/취소 구현 후 `cd frontend; npm test; npm run build` → 4파일 11통과 0실패, `tsc -b && vite build` 성공.
+  - **리팩토링 및 재검증**: 중복 날짜 포맷을 `src/lib/date.ts`로 추출하고 결제 응답 유실(네트워크 오류) 복구 테스트 1건 추가 후 `cd frontend; npm test; npm run build` → **4파일 12통과 0실패**, `tsc -b && vite build` 성공.
+  - **미검증 범위**: 백엔드 미변경에 따른 Gradle 전체/모듈 빌드, 실제 브라우저·컨테이너 연동 E2E 및 k6 부하 테스트.
+- **후속 UI 보완 및 학습 로드맵 추가 (2026-12-28)**: `frontend/`에 Warm Wax-Seal 스타일·반응형 CSS(하단 고정 탭 바 포함)를 적용하고 백엔드 포트폴리오 관점의 코드베이스 학습 로드맵([docs/study-roadmap.md](study-roadmap.md))을 추가했다. `cd frontend; npm test; npm run build` 재검증 → 4파일 12통과 0실패, `tsc -b && vite build` 성공(1.03s). 백엔드·성능 미변경.
+
+### 2026-12-28 M4 k6 성능 비교 (A1 HikariCP · B1 RefundWorker · C1 429 스파이크 · A2 폴링 캐시)
+
+- **스크립트·문서·결과 파일**: [docs/m3-3-bench/load.js](m3-3-bench/load.js), [docs/m4-bench/README.md](m4-bench/README.md), 결과 원본 `build/m4bench/results.json`(A1·B1·C1) 및 `build/m4bench/results-a2.json`(A2). Windows JDK 17.0.16, k6 v2.4.0, WSL2 Docker(PG17·Redis8·Redpanda v24.2.7, 측정 중 시계 고정 후 복원), Gateway(`18080`) + Auth(`18082`) + Sealed(`18081`).
+- **A1 (HikariCP `10 → 20`, `slots=16, cap=200, refund=5000ms`, 30/60 VU × 30초)**:
+  - 30 VU: 완료 결제 TPS `248.6 → 285.5`(+14.8%), 대기→입장 p95 `100.0 → 78.0 ms`, `queue_poll` p95 `51.2 → 32.9 ms`, 결제 p95 `78.6 → 71.9 ms`.
+  - 60 VU: 완료 결제 TPS `224.9 → 266.7`(+18.6%), 대기→입장 p95 `243.0 → 201.0 ms`, `queue_poll` p95 `44.9 → 33.8 ms`, 결제 p95 `66.1 → 62.2 ms`, PG 연결 `11 → 21`, PG 메모리 `167 → 210 MiB`.
+- **B1 (`payment.refund.interval-ms` `5000 → 1000`, `slots=16, cap=200, pool=20`, 30/60 VU × 30초)**:
+  - 완료 결제 TPS `285.5/266.7 → 272.9/254.1`(-4.4~4.7%), 결제 p95 `71.9/62.2 → 74.8/65.3 ms`, 종료 6.5초 후 `REFUND_PENDING` **`591 → 0건`**(`REFUNDED=1,588`, `mock_pg_refunds=1,588`).
+- **C1 (`429` 스파이크: `slots=16, cap=50, pool=20, refund=1000ms`, 80 VU × 30초)**:
+  - 진입 12,155건 중 7,262건(59.7%) `429 QUEUE_FULL`(`queue_join` p95 `60.2 ms`), 완료 결제 4,893건(`162.1 TPS`), 오류율 `0%`, `dupNonFailed=0`, 잔여 슬롯·입장권·`REFUND_PENDING` 모두 `0건`.
+- **A2 (Redis `owners` 해시 + 단일 Lua `poll`, TDD 및 k6 비교)**:
+  - **TDD**: `PaymentApiTest.waitingPollAvoidsDatabaseReadWhileEnforcingOwnership` 작성 후 `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :sealed-service:test --tests "*PaymentApiTest.waitingPollAvoidsDatabaseReadWhileEnforcingOwnership" --rerun` Red 1실패(`TimeoutException` — `sealed_gifts` 잠금 대기) → `payment-queue.lua` + `PaymentQueue.enter()` 구현 후 `:sealed-service:test --tests "*PaymentApiTest" --rerun` Green 29통과 0실패.
+  - **k6 비교**: A2 단독(`pool=10`)은 `slots=16`의 DB 동시 수요를 감당 못해 30/60 VU TPS `199.4/211.6`에 그쳤다. 반면 **A1+A2+B1(`pool=20, refund=1000ms`)** 조합은 동일 조건 A1+B1 대비 60 VU 완료 결제 TPS `254.1 → 268.8`(기준 대비 +19.5%), `wait_to_admit` p95 `209.0 → 191.9 ms`, `queue_poll` med/p95 `13.0/36.4 → 7.3/28.5 ms`, PG CPU `16.88% → 8.33%`로 개선됐고, A2+C1 80 VU 스파이크(`159.2 TPS`, 429 57.7%, `queue_poll` med `21.9 → 10.2 ms`) 포함 전 구간 오류율 **0%**, `dupNonFailed=0`, `owners`/슬롯/입장권/`REFUND_PENDING` **0건**을 확인했다. 기본 설정 반영은 사용자 승인 대기.
+
 ### 2026-12-28 M4 경량 PLG 관측성 스택 및 `X-Request-Id` / MDC 추적 구현
 
 - **ELK 대신 PLG(Prometheus + Loki + Promtail + Grafana) 선택 근거**:

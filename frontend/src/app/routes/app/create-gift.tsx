@@ -1,4 +1,4 @@
-import { AppLayout } from '@/components/layouts/AppLayout';
+import { AuthedLayout } from '@/app/components/AuthedLayout';
 import { CreateGiftForm } from '@/features/gifts';
 import { useAuth } from '@/lib/auth';
 
@@ -7,7 +7,7 @@ export function CreateGiftRoute() {
   const defaultRecipientId = session?.account.userId === 1 ? 2 : 1;
 
   return (
-    <AppLayout>
+    <AuthedLayout>
       <div className="page-header">
         <div>
           <h1 className="page-title">선물 생성</h1>
@@ -17,6 +17,6 @@ export function CreateGiftRoute() {
         </div>
       </div>
       <CreateGiftForm defaultRecipientId={defaultRecipientId} />
-    </AppLayout>
+    </AuthedLayout>
   );
 }
