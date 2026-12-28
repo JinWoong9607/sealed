@@ -105,6 +105,13 @@ class PaymentQueue {
                 """, Long.class, gift, UUID.fromString(token)).isEmpty();
     }
 
+    private boolean registered(long gift, UUID token) {
+        return !db.queryForList("""
+                SELECT gift_id FROM payment_admissions WHERE gift_id=? AND token=?
+                AND (consumed OR expires_at>clock_timestamp())
+                """, Long.class, gift, token).isEmpty();
+    }
+
     void promote() {
         for (int i = 0; i < capacity; i++) {
             String token = UUID.randomUUID().toString();
@@ -119,22 +126,43 @@ class PaymentQueue {
                 gift, UUID.fromString(token));
     }
 
+    private int insertAdmission(long gift, UUID token, long remaining) {
+        return db.update("""
+                INSERT INTO payment_admissions(gift_id,token,expires_at)
+                SELECT id,?,clock_timestamp()+? * interval '1 millisecond' FROM sealed_gifts
+                WHERE id=? AND payment_pending AND canceled_at IS NULL AND reveal_at>clock_timestamp()
+                AND NOT EXISTS (SELECT 1 FROM payments WHERE gift_id=? AND status <> 'FAILED')
+                ON CONFLICT DO NOTHING
+                """, token, remaining, gift, gift);
+    }
+
+    private int replaceStaleAdmission(long gift, UUID token, long remaining) {
+        return db.update("""
+                UPDATE payment_admissions
+                SET token=?,expires_at=clock_timestamp()+? * interval '1 millisecond',consumed=false
+                WHERE gift_id=? AND token <> ?
+                  AND (consumed OR expires_at<=clock_timestamp())
+                  AND EXISTS (
+                      SELECT 1 FROM sealed_gifts
+                      WHERE id=? AND payment_pending AND canceled_at IS NULL AND reveal_at>clock_timestamp()
+                        AND NOT EXISTS (SELECT 1 FROM payments WHERE gift_id=? AND status <> 'FAILED')
+                  )
+                """, token, remaining, gift, token, gift, gift);
+    }
+
+    private boolean persistAdmission(long gift, UUID token, long remaining) {
+        if (insertAdmission(gift, token, remaining) > 0 || registered(gift, token)) return true;
+        if (replaceStaleAdmission(gift, token, remaining) > 0 || registered(gift, token)) return true;
+        return insertAdmission(gift, token, remaining) > 0 || registered(gift, token);
+    }
+
     private void register(String member, String token) {
         long gift = Long.parseLong(member);
+        UUID tokenId = UUID.fromString(token);
         try {
             long remaining = Long.parseLong(execute("remaining", member, token));
             if (remaining == 0) return;
-            int inserted = db.update("""
-                    INSERT INTO payment_admissions(gift_id,token,expires_at)
-                    SELECT id,?,clock_timestamp()+? * interval '1 millisecond' FROM sealed_gifts
-                    WHERE id=? AND payment_pending AND canceled_at IS NULL AND reveal_at>clock_timestamp()
-                    AND NOT EXISTS (SELECT 1 FROM payments WHERE gift_id=? AND status <> 'FAILED')
-                    ON CONFLICT(gift_id) DO UPDATE SET token=excluded.token,
-                        expires_at=excluded.expires_at,consumed=false
-                    WHERE payment_admissions.token <> excluded.token
-                      AND (payment_admissions.consumed OR payment_admissions.expires_at<=clock_timestamp())
-                    """, UUID.fromString(token), remaining, gift, gift);
-            if (inserted == 0 && !valid(gift, token)) execute("release", member, token);
+            if (!persistAdmission(gift, tokenId, remaining)) execute("release", member, token);
         } catch (DataAccessException failed) {
             execute("release", member, token);
             throw new BusinessException(QUEUE_UNAVAILABLE);

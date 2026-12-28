@@ -502,4 +502,135 @@ class PaymentApiTest {
         assertThat(db.queryForObject("SELECT count(*) FROM payments WHERE status='REFUNDED'", Integer.class)).isEqualTo(2);
         assertThat(db.queryForObject("SELECT count(*) FROM mock_pg_refunds JOIN payments ON payment_id=id", Integer.class)).isEqualTo(2);
     }
+
+    @Test
+    void concurrentRegisterForSameAdmissionSucceedsWithoutLeakingSlot() throws Exception {
+        admit(id);
+        long next = another("next");
+        join(next).andExpect(jsonPath("$.rank").value(1));
+
+        var pool = Executors.newFixedThreadPool(2);
+        try (var lock = source.getConnection(); var statement = lock.createStatement()) {
+            db.execute("""
+                    CREATE FUNCTION hold_concurrent_register() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                      PERFORM pg_advisory_xact_lock_shared(33146);
+                      RETURN NEW;
+                    END $$;
+                    CREATE TRIGGER hold_concurrent_register BEFORE INSERT ON payment_admissions
+                    FOR EACH ROW EXECUTE FUNCTION hold_concurrent_register()
+                    """);
+            lock.setAutoCommit(false);
+            statement.execute("SELECT pg_advisory_xact_lock(33146)");
+
+            var promoter = pool.submit(() -> mvc.perform(delete(queue(id)).with(jwt().jwt(j -> j.subject("7"))))
+                    .andReturn().getResponse().getStatus());
+            org.awaitility.Awaitility.await().until(() -> db.queryForObject(
+                    "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=33146 AND NOT granted",
+                    Integer.class) == 1);
+
+            var poller = pool.submit(() -> mvc.perform(get(queue(next)).with(jwt().jwt(j -> j.subject("7"))))
+                    .andReturn().getResponse());
+            org.awaitility.Awaitility.await().until(() -> db.queryForObject(
+                    "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=33146 AND NOT granted",
+                    Integer.class) == 2);
+
+            lock.rollback();
+
+            int promoterStatus = promoter.get(10, TimeUnit.SECONDS);
+            var pollerResponse = poller.get(10, TimeUnit.SECONDS);
+            assertThat(promoterStatus).isEqualTo(204);
+            assertThat(pollerResponse.getStatus()).isEqualTo(200);
+            var json = new tools.jackson.databind.ObjectMapper().readTree(pollerResponse.getContentAsString());
+            assertThat(json.path("status").asString()).isEqualTo("ADMITTED");
+            String token = json.path("token").asString();
+            assertThat(token).isNotBlank();
+            assertThat(redis.opsForZSet().size("m33-test:active")).isOne();
+            assertThat(db.queryForObject("""
+                    SELECT count(*) FROM payment_admissions WHERE gift_id=? AND NOT consumed AND expires_at>clock_timestamp()
+                    """, Integer.class, next)).isOne();
+
+            path = "/api/sealeds/" + next + "/payments";
+            submit(token, "pay-next").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+            assertThat(redis.opsForZSet().size("m33-test:active")).isZero();
+            assertThat(redis.opsForZSet().size("m33-test:waiting")).isZero();
+            assertThat(db.queryForObject("""
+                    SELECT count(*) FROM payment_admissions WHERE NOT consumed AND expires_at>clock_timestamp()
+                    """, Integer.class)).isZero();
+        } finally {
+            pool.shutdownNow();
+            db.execute("DROP TRIGGER IF EXISTS hold_concurrent_register ON payment_admissions");
+            db.execute("DROP FUNCTION IF EXISTS hold_concurrent_register()");
+        }
+    }
+
+    @Test
+    void concurrentReregisterAndLateRegisterPreserveActiveSlot() throws Exception {
+        long next = another("retry-gift");
+        mode = "DECLINE";
+        String firstToken = admit(next);
+        path = "/api/sealeds/" + next + "/payments";
+        submit(firstToken, "decline-first").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        mode = "APPROVE";
+
+        admit(id);
+        join(next).andExpect(jsonPath("$.rank").value(1));
+
+        var pool = Executors.newFixedThreadPool(2);
+        try (var lock = source.getConnection(); var statement = lock.createStatement()) {
+            db.execute("""
+                    CREATE FUNCTION hold_concurrent_reregister() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                      PERFORM pg_advisory_xact_lock_shared(33147);
+                      RETURN NEW;
+                    END $$;
+                    CREATE TRIGGER hold_concurrent_reregister BEFORE INSERT ON payment_admissions
+                    FOR EACH ROW EXECUTE FUNCTION hold_concurrent_reregister()
+                    """);
+            lock.setAutoCommit(false);
+            statement.execute("SELECT pg_advisory_xact_lock(33147)");
+
+            var promoter = pool.submit(() -> mvc.perform(delete(queue(id)).with(jwt().jwt(j -> j.subject("7"))))
+                    .andReturn().getResponse().getStatus());
+            org.awaitility.Awaitility.await().until(() -> db.queryForObject(
+                    "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=33147 AND NOT granted",
+                    Integer.class) == 1);
+
+            var poller = pool.submit(() -> mvc.perform(get(queue(next)).with(jwt().jwt(j -> j.subject("7"))))
+                    .andReturn().getResponse());
+            org.awaitility.Awaitility.await().until(() -> db.queryForObject(
+                    "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=33147 AND NOT granted",
+                    Integer.class) == 2);
+
+            lock.rollback();
+
+            assertThat(promoter.get(10, TimeUnit.SECONDS)).isEqualTo(204);
+            var pollerResponse = poller.get(10, TimeUnit.SECONDS);
+            assertThat(pollerResponse.getStatus()).isEqualTo(200);
+            String retryToken = new tools.jackson.databind.ObjectMapper()
+                    .readTree(pollerResponse.getContentAsString()).path("token").asString();
+            assertThat(retryToken).isNotBlank().isNotEqualTo(firstToken);
+            assertThat(redis.opsForZSet().size("m33-test:active")).isOne();
+
+            // Simulate a late register() arriving after the admission was already consumed by an in-flight payment.
+            db.update("UPDATE payment_admissions SET consumed=true WHERE gift_id=? AND token=?",
+                    next, java.util.UUID.fromString(retryToken));
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                    org.springframework.test.util.ReflectionTestUtils.getField(payments, "queue"),
+                    "register", Long.toString(next), retryToken);
+            assertThat(redis.opsForZSet().size("m33-test:active")).isOne();
+
+            db.update("UPDATE payment_admissions SET consumed=false WHERE gift_id=? AND token=?",
+                    next, java.util.UUID.fromString(retryToken));
+            submit(retryToken, "pay-retry").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+            assertThat(redis.opsForZSet().size("m33-test:active")).isZero();
+            assertThat(db.queryForObject("""
+                    SELECT count(*) FROM payment_admissions WHERE NOT consumed AND expires_at>clock_timestamp()
+                    """, Integer.class)).isZero();
+        } finally {
+            pool.shutdownNow();
+            db.execute("DROP TRIGGER IF EXISTS hold_concurrent_reregister ON payment_admissions");
+            db.execute("DROP FUNCTION IF EXISTS hold_concurrent_reregister()");
+        }
+    }
 }

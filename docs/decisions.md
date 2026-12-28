@@ -143,3 +143,24 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
   - 전체 40,625건 완료 결제에서 중복 비실패 결제(`dupNonFailed`) **0건**, `create`/`pay`/`cancel` 오류율 **0%**.
   - **동시 등록 경합 오류 발견**: `slots=8`(총 4건: 10 VU `join` 1건 0.015%, 60 VU `poll` 3건 0.007%)과 `slots=16`(총 4건: 30 VU `join` 1건·`poll` 1건, 60 VU `poll` 2건)에서 희귀 오류가 발생해 종료 후 미소비 입장권(`1~2건`) 및 잔여 Redis 슬롯(`1건`)이 남았다. 동일 `(gift_id, token)`에 대한 동시 `register()` 호출 시 `payment_admissions`의 `token UNIQUE` 충돌 또는 경합 처리 보완 후보로 식별했다.
   - **폴링·풀·환불 상한 확인**: 60 VU에서 대기 VU의 `GET /payment-queue`가 매번 `checkOwner` DB 조회를 수행해 기본 HikariCP 풀(10)과 경합하며 `paidTps`가 하락했고(`slots=8`: 232.6→126.0, `slots=16`: 255.7→200.1), `slots=16`에서는 환불 발생률(약 23건/초)이 `RefundWorker` 기본 상한(100건/5초 = 20건/초)을 초과해 종료 6.5초 뒤 `REFUND_PENDING` 395건이 남았다. 설정 변경 및 코드 수정은 승인 전 보류한다.
+
+### 2026-12-28 M3-3 `PaymentQueue.register()` 동시 등록 경합 TDD 수정 및 k6 재검증
+
+- **원인과 선택 근거**: `PaymentQueue.register()`의 기존 `INSERT ... ON CONFLICT(gift_id) DO UPDATE`는 `gift_id` PK만 충돌 대상으로 다루어, 승급 스레드와 폴링 스레드가 동일 `(gift_id, token)`을 동시 등록할 때 `payment_admissions_token_key(token)` UNIQUE 제약 위반(`23505`)이 발생했다. 예외 처리가 해당 토큰의 Redis 슬롯을 해제하고 503을 반환해 `join`/`poll` 오류(총 8건)와 미소비 입장권(`1~2건`)·잔여 Redis 슬롯(`1건`) 누수로 이어졌다. V14 스키마나 프로덕션 기본 설정을 바꾸지 않고 `INSERT ... ON CONFLICT DO NOTHING`(전체 유니크 제약 흡수) → 미등록 시 만료·소비 이전 토큰 조건부 `UPDATE` → 동시 삭제 대비 `INSERT` 1회 재시도 구조(`persistAdmission`)로 변경하고, `registered(gift, token)`가 `consumed OR expires_at > clock_timestamp()`를 확인하게 해 진행 중 결제의 조기 슬롯 해제도 차단했다. HikariCP·폴링·`RefundWorker` 튜닝은 M4 범위로 미변경했다.
+- **TDD 검증 (Red → Green → 리팩토링)**:
+  - **Red**: `PaymentApiTest.concurrentRegisterForSameAdmissionSucceedsWithoutLeakingSlot` 작성 후 `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :sealed-service:test --tests "*PaymentApiTest.concurrentRegisterForSameAdmissionSucceedsWithoutLeakingSlot" --rerun` 실행 → 1건 실패(`AssertionFailedError at PaymentApiTest.java:543`, `expected: 200 but was: 503`, 최초 WSL 미기동 환경 오류는 제외).
+  - **Green**: `PaymentQueue.register()`에 `ON CONFLICT DO NOTHING` + 조건부 `UPDATE` + `registered()` 적용 후 동일 명령 재실행 → 1통과 0실패.
+  - **리팩토링 및 회귀 검증**: `persistAdmission`/`insertAdmission`/`replaceStaleAdmission` 분리 및 소비 후 재진입·지연 등록 회귀 테스트 `concurrentReregisterAndLateRegisterPreserveActiveSlot` 추가 후 WSL2 시계 동기화·고정 상태에서 `.\gradlew.bat :sealed-service:test :gateway:test --rerun` 실행 → `sealed-service` 84건(기존 82→84), `gateway` 5건, 합계 89건 통과, 실패·오류·생략 0건(전체 `./gradlew build`, `:auth-service:test`, `:notification-service:test`는 이번 범위 외 미실행).
+- **k6 재측정 전/후 비교**:
+  - **스크립트·환경·결과 파일**: [docs/m3-3-bench/load.js](m3-3-bench/load.js) 및 [docs/m3-3-bench/README.md](m3-3-bench/README.md)(수정 전 실측 증거 `ce85fde` 보존 후 6절 추가), 결과 원본 `build/m33bench/results-after-fix.json`(수정 전 `build/m33bench/results.json` 보존). Windows JDK 17.0.16, k6 v2.4.0, WSL2 Docker(PG17·Redis8·Redpanda v24.2.7, 측정 중 시계 고정 후 복원), Gateway(`18080`) + Auth(`18082`) + Sealed(`18081`), 설정별 5 VU 5초 워밍업·초기화 후 `10 / 30 / 60 VU` 각 30초 연속 실행.
+  - **`cand_s8_c200` (`slots=8, capacity=200`) 전 → 후**:
+    - 10 VU: 완료 결제 TPS `214.7 → 192.6`, 대기→입장 p95 `36.0 → 38.0 ms`, 결제 p95 `26.7 → 39.2 ms`, `join`/`poll`/`pay` 오류율 `0.015%/0/0 → 0/0/0`.
+    - 30 VU: 완료 결제 TPS `232.6 → 203.0`, 대기→입장 p95 `119.0 → 138.0 ms`, 결제 p95 `33.2 → 38.7 ms`, 오류율 `0/0/0 → 0/0/0`.
+    - 60 VU: 완료 결제 TPS `126.0 → 160.0`, 대기→입장 p95 `806.1 → 383.0 ms`, 결제 p95 `65.8 → 47.3 ms`, 오류율 `0/0.007%/0 → 0/0/0`, 직후 Redis `active` `2 → 0`.
+    - 정합성(6.5초 후): 총 오류 `4 → 0건`, `dupNonFailed` `0 → 0`, 잔여 Redis `active`/`waiting` `1/0 → 0/0`, 미소비 입장권 `2 → 0건`(전체 포함 `0`), PG CPU `11.52% → 11.88%`(메모리 `174 → 139 MiB`), Redis CPU `0.19% → 0.17%`, PG 연결 `11`.
+  - **`cand_s16_c200` (`slots=16, capacity=200`) 전 → 후**:
+    - 10 VU: 완료 결제 TPS `232.0 → 237.5`, 대기→입장 p95 `21.0 → 20.0 ms`, 결제 p95 `30.0 → 28.9 ms`, 오류율 `0/0/0 → 0/0/0`.
+    - 30 VU: 완료 결제 TPS `255.7 → 265.0`, 대기→입장 p95 `88.0 → 81.0 ms`, 결제 p95 `61.8 → 60.1 ms`, 오류율 `0.013%/0.013%/0 → 0/0/0`, 직후 Redis `active` `1 → 0`.
+    - 60 VU: 완료 결제 TPS `200.1 → 246.9`, 대기→입장 p95 `294.0 → 217.0 ms`, 결제 p95 `70.4 → 58.9 ms`, 오류율 `0/0.006%/0 → 0/0/0`, 직후 Redis `active` `2 → 0`.
+    - 정합성(6.5초 후): 총 오류 `4 → 0건`, `dupNonFailed` `0 → 0`, 잔여 Redis `active`/`waiting` `1/0 → 0/0`, 미소비 입장권 `1 → 0건`(전체 포함 `0`), `REFUND_PENDING` `395 → 595건`(M4 범위 미변경), PG CPU `20.37% → 18.41%`(메모리 `186 → 155 MiB`), Redis CPU `0.17% → 0.14%`, PG 연결 `11`.
+  - **요약**: 총 39,290건 완료 결제에서 `create`/`join`/`poll`/`pay`/`cancel` 오류율 **0%**, `dupNonFailed` **0건**, 잔여 입장권·Redis 슬롯 **0건** 확인. `baseline_s1_c100`은 오류·누수 0건이었던 기준선으로 이번 재측정에서는 제외했다.
