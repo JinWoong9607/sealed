@@ -57,3 +57,28 @@
 - Corretto 17에서 JUnit Console `execute -c com.roqhrcl.sealed.payment.PaymentStatusTest`로 onlyDefinitiveFailureAllowsAnotherAttempt와 unknownCanResolveButCannotRestart를 실행했다. PaymentStatus 부재로 2건 실패 후 enum 구현으로 2건 통과, 리플렉션 제거 후 2건 통과, 실패 0건이다.
 - PostgreSQL 17에서 V11까지 적용한 뒤 `psql -v ON_ERROR_STOP=1 < /tmp/ledger.sql`로 FAILED 뒤 UNKNOWN을 넣고 중복 시도를 검사했다. payments 부재로 1건 실패, V12 후 1건 통과했다. 동일 정책의 저장소 회귀 테스트는 PaymentLedgerTest의 preservesLegacyGiftAndRejectsInvalidAmount와 onlyFailedReleasesGiftButNeverItsKey다. `./gradlew :sealed-service:test --tests '*Payment*Test'` 실행 결과 V11에서 테이블 부재로 4건 중 2건 실패, V12 추가 후 4건 통과했다. CHECK 위반(23514)과 중복 키 예외를 구분하고 approvalCanRequireImmediateCompensationAndRefundIsFinal을 추가한 후 5건 통과, 실패 및 건너뜀 0건이다.
 - 전체 `./gradlew build` 1회는 Docker VFS 공간 부족으로 notification-service PostgreSQL 생성에 실패했다(9건 중 6건 실패). sealed-service 별도 실행에서도 Redpanda가 디스크 부족으로 발행을 거부해 4건 실패 확인 후 중단했다. 기존 `TEST_REDPANDA_TMPFS=rw,size=8g`로 모듈을 순차 실행했다. `:notification-service:test` 9건, `:sealed-service:test` 51건(임시 init에서 별도 PostgreSQL을 쓰는 PaymentLedgerTest 제외), 앞서 분리 검증한 원장 2건, auth 4건, gateway 4건으로 중복 제외 70건 통과했다. 전체 build 성공 여부는 미확인이다.
+
+## 2026-12-27 KST — M3-2 결제 API와 결과 재조회
+
+`feat/m3-1-payment-ledger`의 `c8bcb75`에서 분기했다. V12까지의 마이그레이션은 유지하고 sealed-service에 V13을 추가했다.
+
+### 요청과 멱등 처리
+
+- 발신자는 `POST /api/sealeds/{giftId}/payments`에 `Idempotency-Key`(영문·숫자·하이픈·밑줄 1~255자)와 정수 금액만 담은 JSON을 보낸다. `{"amount":700}`의 700은 테스트 값이다. 운영 가격이 정해지지 않아 `payment.amount` 또는 `PAYMENT_AMOUNT`가 양수로 설정되지 않으면 새 결제는 503으로 거절한다. 금액이 다르면 400이고 원장에는 서버 가격만 쓴다.
+- 발신자별 키에 선물 ID와 금액을 각각 8바이트 정수로 직렬화한 SHA-256 fingerprint를 저장한다. 재전송은 이전 결제의 현재 상태를 돌려주며 다른 입력은 409다. FAILED만 새 키로 다시 결제할 수 있다. 수신자와 제3자는 결제를 시작하거나 조회할 수 없다.
+- 첫 트랜잭션은 선물 잠금을 획득한 뒤 DB 시각으로 기한과 취소 여부를 검사하고 PROCESSING과 요청 키를 함께 저장한다. V12 부분 유일 인덱스와 V13 발신자·키 기본 키가 서로 다른 경합을 차단한다. 트랜잭션 밖에서 결제 UUID로 Mock PG를 호출한다. PG는 같은 결제 UUID에 한 번만 결과를 저장하고 금액을 대조한다. 같은 PostgreSQL을 사용하지만 PG 영수증은 독립적으로 커밋하므로 후속 로컬 롤백과 재시작에도 보존된다.
+- 두 번째 트랜잭션은 선물을 먼저 잠그고 현재 상태를 다시 읽는다. 승인 가능 시 선물 확정, 조건부 원장 변경과 기존 순번 1 Outbox 기록을 함께 커밋한다. 승인과 취소가 경합하거나 승인 확인 시 공개 기한이 지나면 REFUND_PENDING을 남긴다. 결제 후 취소도 같은 원장에 전액 환불 의무를 기록한다. 실제 환불 실행과 Redis 입장 검사는 후속 범위다.
+
+### D5 변경 근거
+
+기존 선물은 이미 예약됐으므로 V13의 payment_pending 기본값은 false다. GiftRepository.insert는 신규 선물에 true를 명시한다. GiftService.schedule에서 즉시 발행하던 SealedGiftScheduled를 결제 확정으로 이동했다. 미결제 취소는 수신자에게 예약된 적이 없어 순번 2 취소 이벤트도 발행하지 않는다. 발신자는 PAYMENT_PENDING을 볼 수 있다. 수신자에게는 목록, FOR SHARE 잠금 대상과 대기 후 새 스냅샷의 본문·행 조회 모두에서 미결제를 제외한다. RevealWorker는 선점과 기록 양쪽에서 미결제를 제외해 기한이 지난 미결제 건이 기존 예약 공개를 막지 않게 한다. Outbox 릴레이와 소비자 계약은 유지한다.
+
+### 장애 주입과 복구
+
+`payment.pg.mode`는 APPROVE(기본), DECLINE(확정 거절), TIMEOUT(승인 후 응답 유실), ERROR(거절 결과 응답 유실)를 지원한다. 장애 모드는 서버에서만 바꾼다. TIMEOUT은 `payment.pg.timeout-ms`(기본 1000ms)만큼 응답 지연을 모사한다. `GET /api/sealeds/{giftId}/payments/{key}`와 주기 작업은 PROCESSING·UNKNOWN을 UUID로 조회만 한다. 영수증이 없으면 확정 실패로 추정하지 않으므로 첫 커밋 이후 PG 호출 전 프로세스가 종료된 건은 UNKNOWN으로 남을 수 있다. `payment.reconcile.enabled` 기본값은 true, `interval-ms`는 5000ms, `batch-size`는 100건이다. 위 설정은 기능 검증용 기본값이며 한계 처리량과 지연은 M4 k6에서 측정한다.
+
+### 검증
+
+Corretto 17, PostgreSQL 17, Redis 8, Redpanda v24.2.7에서 `TEST_REDPANDA_TMPFS=rw,size=8g ./gradlew :sealed-service:test --tests '*PaymentApiTest'`를 사용했다. 최초 5건과 취소·권한 검사를 포함한 8건에서 각각 전부 실패했다. 결제 경로 404와 생성 직후 예약 이벤트가 원인이었다. 결제 처리와 예약 조건 변경 후 unpaidIsPrivateAndApprovalSchedulesOnce, timeoutBlocksRetryUntilLookup, failureReleasesOnlyForNewKey, concurrentDifferentKeysChargeOnce, lateApprovalRequiresRefund 등 8건이 통과했다. 추가 회귀 검사 12건 중 sameSenderCannotReuseKeyForAnotherGift와 rejectsUnrecognizedPaymentInputs가 각각 409·400 대신 200으로 실패했다. 발신자별 요청 fingerprint와 입력 검증을 적용한 뒤 12건 통과, 실패 0건이었다. outboxFailureRollsBackConfirmationButLookupRecoversReceipt로 예약 확정 롤백 후 영수증 복구도 확인했다.
+
+PG 호출을 담당하는 PaymentService와 트랜잭션 경계를 가진 PaymentStore를 분리했다. Docker VFS 용량을 고려해 `./gradlew :sealed-service:test --tests '*PaymentLedgerTest'`로 V13 이전 데이터 호환과 timeoutDoesNotLoseApprovalOrPermitAmountChange 등 3건을 분리 검증했다. `TEST_REDPANDA_TMPFS=rw,size=8g ./gradlew -I /tmp/separate.gradle :sealed-service:test`의 임시 init은 PaymentLedgerTest만 제외했다. concurrentSameKeyAndRepeatedRecoveryUseOneReceipt, canceledDuringUnknownGoesDirectlyToRefund, unpaidGiftCannotBlockOrJoinLegacyReveals를 포함한 66건이 통과했다. 합계 69건 통과, 실패·오류·생략 0건이다. 요청에 따라 전체 build와 PR 생성은 수행하지 않았다.

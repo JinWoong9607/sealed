@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -41,7 +42,7 @@ class PaymentLedgerTest {
 
     @Test
     void preservesLegacyGiftAndRejectsInvalidAmount() {
-        assertThat(db.queryForObject("SELECT content FROM sealed_gifts WHERE id=1", String.class)).isEqualTo("secret");
+        assertThat(db.queryForObject("SELECT content FROM sealed_gifts WHERE id=1 AND NOT payment_pending", String.class)).isEqualTo("secret");
         assertThatThrownBy(() -> insert("invalid", "FAILED", 0))
                 .rootCause().isInstanceOfSatisfying(SQLException.class, error -> assertThat(error.getSQLState()).isEqualTo("23514"));
     }
@@ -56,5 +57,17 @@ class PaymentLedgerTest {
             assertThatThrownBy(() -> insert("again", "PROCESSING", 100))
                     .as(status).isInstanceOf(DuplicateKeyException.class);
         }
+    }
+
+    @Test
+    void timeoutDoesNotLoseApprovalOrPermitAmountChange() {
+        var env = new MockEnvironment().withProperty("payment.pg.mode", "TIMEOUT");
+        var pg = new MockPgAdapter(db, env, 1);
+        UUID id = UUID.randomUUID();
+        assertThat(pg.charge(id, 700)).isEqualTo(PaymentStatus.UNKNOWN);
+        assertThat(pg.lookup(id, 700)).isEqualTo(PaymentStatus.PAID);
+        env.setProperty("payment.pg.mode", "DECLINE");
+        assertThat(pg.charge(id, 700)).isEqualTo(PaymentStatus.PAID);
+        assertThatThrownBy(() -> pg.charge(id, 800)).isInstanceOf(IllegalArgumentException.class);
     }
 }

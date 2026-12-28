@@ -26,7 +26,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {"outbox.relay.enabled=false", "reveal.enabled=false"})
+@SpringBootTest(properties = {"outbox.relay.enabled=false", "reveal.enabled=false", "payment.amount=700"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class GiftApiTest {
@@ -37,6 +37,17 @@ class GiftApiTest {
     @Autowired TransactionTemplate tx;
 
     private final ScheduleGift request = new ScheduleGift(8, "title", "hidden", Instant.now().plusSeconds(3600));
+
+    private void confirm(long id) throws Exception {
+        mvc.perform(post(API + "/" + id + "/payments").with(jwt().jwt(j -> j.subject("7")))
+                .header("Idempotency-Key", "pay-" + id).contentType("application/json")
+                .content("{\"amount\":700}")).andExpect(jsonPath("$.status").value("PAID"));
+    }
+
+    @AfterEach
+    void clearLedger() {
+        db.update("DELETE FROM payments");
+    }
 
     @BeforeEach
     void reset() {
@@ -74,6 +85,7 @@ class GiftApiTest {
     @Test
     void repeatedCancellationIsSafeAndDoesNotRestoreAccess() throws Exception {
         long id = service.schedule(7, "once", request).id();
+        confirm(id);
         for (int i = 0; i < 2; i++) {
             mvc.perform(post(API + "/" + id + "/cancel").with(jwt().jwt(j -> j.subject("7"))))
                     .andExpect(status().isNoContent());
@@ -90,6 +102,7 @@ class GiftApiTest {
     @Test
     void visibilityAndOwnership() throws Exception {
         long id = service.schedule(7, "gift", request).id();
+        confirm(id);
         String path = API + "/" + id;
         mvc.perform(get(path).with(jwt().jwt(j -> j.subject("7")))).andExpect(jsonPath("$.content").value("hidden"));
         mvc.perform(get(path).with(jwt().jwt(j -> j.subject("8")))).andExpect(jsonPath("$.title").value("title"))
@@ -126,7 +139,7 @@ class GiftApiTest {
         service.schedule(7, "a", request);
         assertThatThrownBy(() -> service.schedule(7, "a", new ScheduleGift(8, "a", "b", request.revealAt())))
                 .isInstanceOf(BusinessException.class);
-        assertThat(db.queryForObject("SELECT count(*) FROM outbox", Integer.class)).isOne();
+        assertThat(db.queryForObject("SELECT count(*) FROM outbox", Integer.class)).isZero();
     }
 
     @Test
@@ -142,6 +155,7 @@ class GiftApiTest {
             var b = pool.submit(reserve);
             long id = a.get(10, TimeUnit.SECONDS);
             assertThat(b.get(10, TimeUnit.SECONDS)).isEqualTo(id);
+            confirm(id);
             Callable<Void> cancel = () -> {
                 start.await();
                 service.cancel(7, id);
@@ -189,6 +203,7 @@ class GiftApiTest {
     @ValueSource(booleans = {false, true})
     void recipientWaitsForCancelOutcomePastDeadline(boolean rollback) throws Exception {
         long id = service.schedule(7, "pending", request).id();
+        confirm(id);
         db.update("UPDATE sealed_gifts SET reveal_at = clock_timestamp() + interval '1 second'");
         var pending = tx.execute(status -> {
             service.cancel(7, id);
@@ -237,7 +252,7 @@ class GiftApiTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void concurrentPostsCreateOnlyOneGiftAndEvent(boolean different) throws Exception {
+    void concurrentPostsCreateOnlyOnePendingGift(boolean different) throws Exception {
         var workers = Executors.newFixedThreadPool(2);
         try {
             var start = new CyclicBarrier(2);
@@ -261,7 +276,7 @@ class GiftApiTest {
             }
             assertThat(db.queryForObject("SELECT count(*) FROM sealed_gifts", Integer.class)).isOne();
             assertThat(db.queryForList("SELECT event_type FROM outbox", String.class))
-                    .containsExactly("SealedGiftScheduled");
+                    .isEmpty();
         } finally {
             workers.shutdownNow();
         }

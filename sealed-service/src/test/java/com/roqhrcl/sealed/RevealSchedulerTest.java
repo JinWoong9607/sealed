@@ -105,4 +105,17 @@ class RevealSchedulerTest {
     int marked() {
         return db.queryForObject("SELECT count(*) FROM sealed_gifts WHERE reveal_event_recorded_at IS NOT NULL", Integer.class);
     }
+
+    @Test
+    void unpaidGiftCannotBlockOrJoinLegacyReveals() {
+        long unpaid = overdue("unpaid");
+        db.update("UPDATE sealed_gifts SET payment_pending=true WHERE id=?", unpaid);
+        long legacy = overdue("legacy");
+        first.run();
+        first.run();
+        assertThat(db.queryForList("SELECT aggregate_id FROM outbox", String.class))
+                .containsExactly(Long.toString(legacy));
+        assertThat(db.queryForObject("SELECT reveal_event_recorded_at IS NULL FROM sealed_gifts WHERE id=?",
+                Boolean.class, unpaid)).isTrue();
+    }
 }

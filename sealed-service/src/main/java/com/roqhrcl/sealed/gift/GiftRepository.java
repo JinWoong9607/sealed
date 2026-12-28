@@ -25,8 +25,8 @@ class GiftRepository {
         return db.queryForList("""
                 WITH request AS MATERIALIZED (SELECT clock_timestamp() AS at_time)
                 INSERT INTO sealed_gifts
-                    (sender_id, recipient_id, title, content, reveal_at, created_at, idempotency_key, request_hash)
-                SELECT ?, ?, ?, ?, ?, at_time, ?, ? FROM request WHERE at_time < ?
+                    (sender_id, recipient_id, title, content, reveal_at, created_at, idempotency_key, request_hash, payment_pending)
+                SELECT ?, ?, ?, ?, ?, at_time, ?, ?, true FROM request WHERE at_time < ?
                 ON CONFLICT (sender_id, idempotency_key) DO NOTHING
                 RETURNING id
                 """, Long.class, sender, gift.recipientId(), gift.title(), gift.content(),
@@ -55,6 +55,18 @@ class GiftRepository {
                 """, id, sender) == 1;
     }
 
+    // cancel() already owns the gift lock. A concurrent approval must see canceled_at.
+    boolean cancelReservation(long id) {
+        if (db.queryForObject("SELECT payment_pending FROM sealed_gifts WHERE id=?", Boolean.class, id)) {
+            return false;
+        }
+        db.update("""
+                UPDATE payments SET status='REFUND_PENDING', updated_at=clock_timestamp()
+                WHERE gift_id=? AND status='PAID'
+                """, id);
+        return true;
+    }
+
     boolean alreadyCanceled(long id, long sender) {
         return db.queryForList("SELECT canceled_at IS NOT NULL FROM sealed_gifts WHERE id = ? AND sender_id = ?",
                 Boolean.class, id, sender).stream().findFirst()
@@ -64,6 +76,7 @@ class GiftRepository {
     private static final String METADATA = """
             SELECT id, sender_id, recipient_id, title, created_at, reveal_at,
                    CASE WHEN canceled_at IS NOT NULL THEN 'CANCELED'
+                        WHEN payment_pending THEN 'PAYMENT_PENDING'
                         WHEN reveal_at <= statement_timestamp() THEN 'REVEALED'
                         ELSE 'SCHEDULED' END AS status
             """;
@@ -83,21 +96,21 @@ class GiftRepository {
         // READ COMMITTED takes a fresh snapshot for the second statement. Never project
         // the content or decide visibility from the snapshot taken before waiting.
         var locked = db.queryForList("""
-                SELECT id FROM sealed_gifts WHERE id = ? AND (sender_id = ? OR recipient_id = ?)
+                SELECT id FROM sealed_gifts WHERE id = ? AND (sender_id = ? OR (recipient_id = ? AND NOT payment_pending))
                 FOR SHARE
                 """, Long.class, id, viewer, viewer);
         if (locked.isEmpty()) throw new BusinessException(SEALED_NOT_FOUND);
         return db.query(METADATA + """
-                , CASE WHEN sender_id = ? OR (canceled_at IS NULL AND reveal_at <= statement_timestamp())
+                , CASE WHEN sender_id = ? OR (NOT payment_pending AND canceled_at IS NULL AND reveal_at <= statement_timestamp())
                        THEN content END AS visible_content
-                FROM sealed_gifts WHERE id = ? AND (sender_id = ? OR recipient_id = ?)
+                FROM sealed_gifts WHERE id = ? AND (sender_id = ? OR (recipient_id = ? AND NOT payment_pending))
                 """, DETAIL, viewer, id, viewer, viewer).stream().findFirst()
                 .orElseThrow(() -> new BusinessException(SEALED_NOT_FOUND));
     }
 
     List<GiftSummaryResponse> list(long viewer, boolean sent, Instant before, Long beforeId, int limit) {
         String role = sent ? "sender_id" : "recipient_id";
-        String query = METADATA + " FROM sealed_gifts WHERE " + role + " = ?";
+        String query = METADATA + " FROM sealed_gifts WHERE " + role + " = ?" + (sent ? "" : " AND NOT payment_pending");
         String order = " ORDER BY created_at DESC, id DESC LIMIT ?";
         if (before == null) return db.query(query + order, SUMMARY, viewer, limit);
         return db.query(query + " AND (created_at, id) < (?, ?)" + order,
