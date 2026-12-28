@@ -82,6 +82,9 @@ describe('Sealed Demo SPA', () => {
           account: DEMO_ACCOUNTS[0],
         });
       }
+      if (url === '/api/notifications/unread-count') {
+        return jsonResponse({ count: 0 });
+      }
       if (url === '/api/sealeds/sent') {
         expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer jwt-sender-token');
         return jsonResponse(SENT_GIFTS);
@@ -127,6 +130,9 @@ describe('Sealed Demo SPA', () => {
           account: DEMO_ACCOUNTS[0],
         });
       }
+      if (url === '/api/notifications/unread-count') {
+        return jsonResponse({ count: 0 });
+      }
       if (url === '/api/sealeds/sent') {
         return jsonResponse({ status: 401, code: 'UNAUTHORIZED' }, 401);
       }
@@ -159,6 +165,9 @@ describe('Sealed Demo SPA', () => {
           expiresIn: 900,
           account: DEMO_ACCOUNTS[0],
         });
+      }
+      if (url === '/api/notifications/unread-count') {
+        return jsonResponse({ count: 0 });
       }
       if (url === '/api/sealeds/sent') {
         return jsonResponse([]);
