@@ -35,4 +35,8 @@ public class TokenIssuer {
         JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).build();
         return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
     }
+
+    public long accessTokenTtlSeconds() {
+        return ACCESS_TOKEN_TTL.toSeconds();
+    }
 }

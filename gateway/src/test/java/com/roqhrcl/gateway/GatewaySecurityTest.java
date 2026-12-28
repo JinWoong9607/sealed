@@ -58,6 +58,7 @@ class GatewaySecurityTest {
         upstream.start();
         String url = "http://127.0.0.1:" + upstream.getAddress().getPort();
         registry.add("auth.jwks-uri", () -> url + "/.well-known/jwks.json");
+        registry.add("AUTH_URI", () -> url);
         registry.add("SEALED_URI", () -> url);
         registry.add("NOTIFICATION_URI", () -> url);
     }
@@ -156,5 +157,41 @@ class GatewaySecurityTest {
             assertThat(response.statusCode()).isEqualTo(200);
             assertThat(response.body()).isEqualTo(path + " Bearer " + token);
         }
+    }
+
+    @Test
+    void permitsDemoAuthEndpointsWithoutBearerAndRoutesToAuth() throws Exception {
+        var client = HttpClient.newHttpClient();
+
+        var accounts = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/demo-accounts")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(accounts.statusCode()).isEqualTo(200);
+        assertThat(accounts.body()).isEqualTo("/api/auth/demo-accounts null");
+
+        var login = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/demo-login"))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"account\":\"sender\"}")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(login.statusCode()).isEqualTo(200);
+        assertThat(login.body()).isEqualTo("/api/auth/demo-login null");
+    }
+
+    @Test
+    void blocksOtherAuthMethodsAndPathsWithoutBearer() throws Exception {
+        var client = HttpClient.newHttpClient();
+
+        assertThat(client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/demo-login")).GET().build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(401);
+        assertThat(client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/demo-accounts"))
+                        .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(401);
+        assertThat(client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/other"))
+                        .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(401);
     }
 }

@@ -39,7 +39,10 @@ class GatewaySecurity {
         return http.csrf(csrf -> csrf.disable())
                 .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
                 .requestCache(cache -> cache.disable())
-                .authorizeExchange(routes -> routes.anyExchange().authenticated())
+                .authorizeExchange(routes -> routes
+                        .pathMatchers(HttpMethod.POST, "/api/auth/demo-login").permitAll()
+                        .pathMatchers(HttpMethod.GET, "/api/auth/demo-accounts").permitAll()
+                        .anyExchange().authenticated())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized))
                 .oauth2ResourceServer(oauth -> oauth.authenticationEntryPoint(unauthorized)
                         .jwt(jwt -> {}))

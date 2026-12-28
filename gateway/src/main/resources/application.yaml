@@ -9,6 +9,10 @@ spring:
       server:
         webflux:
           routes:
+            - id: auth-service-demo
+              uri: ${AUTH_URI:http://localhost:8082}
+              predicates:
+                - Path=/api/auth/demo-login,/api/auth/demo-accounts
             - id: sealed-service
               uri: ${SEALED_URI:http://localhost:8081}
               predicates:

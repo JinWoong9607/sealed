@@ -165,3 +165,15 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
     - 60 VU: 완료 결제 TPS `200.1 → 246.9`, 대기→입장 p95 `294.0 → 217.0 ms`, 결제 p95 `70.4 → 58.9 ms`, 오류율 `0/0.006%/0 → 0/0/0`, 직후 Redis `active` `2 → 0`.
     - 정합성(6.5초 후): 총 오류 `4 → 0건`, `dupNonFailed` `0 → 0`, 잔여 Redis `active`/`waiting` `1/0 → 0/0`, 미소비 입장권 `1 → 0건`(전체 포함 `0`), `REFUND_PENDING` `395 → 595건`(M4 범위 미변경), PG CPU `20.37% → 18.41%`(메모리 `186 → 155 MiB`), Redis CPU `0.17% → 0.14%`, PG 연결 `11`.
   - **요약**: 총 39,290건 완료 결제에서 `create`/`join`/`poll`/`pay`/`cancel` 오류율 **0%**, `dupNonFailed` **0건**, 잔여 입장권·Redis 슬롯 **0건** 확인. `baseline_s1_c100`은 오류·누수 0건이었던 기준선으로 이번 재측정에서는 제외했다.
+
+### 2026-12-28 M4 웹 데모 기반 — 데모 전용 로그인 API 분리 및 Bulletproof React SPA 1차 구현
+
+- **선택과 근거**:
+  - **데모 로그인 API 격리 (`auth-service` + `gateway`)**: 일반/운영 프로필에서 임의 토큰 발급 경로가 노출되지 않도록 `DemoAuthController`를 `@Profile("demo")`로 격리하고, `DemoAccount` 열거형(`sender`=1, `recipient`=2)의 사전 정의 키만 허용해 `userId` 직접 입력·미등록 키·추가 필드는 모두 `400 INVALID_DEMO_ACCOUNT`로 차단한다. 토큰은 기존 `TokenIssuer`로 발급해 JWKS·`AccessTokens.validator()` 계약을 그대로 유지한다. `GatewaySecurity`는 `POST /api/auth/demo-login`과 `GET /api/auth/demo-accounts` 두 메서드·경로만 제한적으로 `permitAll()`하고 `AUTH_URI`로 라우팅하며, 그 외 `/api/auth/**`와 메서드는 모두 401로 차단한다.
+  - **프론트엔드 아키텍처 및 인증 (`frontend/`)**: 사용자 요청에 따라 Bulletproof React 구조(`config/`·`lib/`·`types/`·`components/` → `features/auth`, `features/gifts` → `app/`)로 구성했다. JWT는 XSS 시 영속 탈취 위험을 줄이기 위해 `AuthProvider`의 React 메모리 상태에만 보관하고 Web Storage를 사용하지 않으며, `api-client`가 401을 수신하면 즉시 세션을 정리하고 `/login`으로 이동한다. 로컬 개발은 Vite `/api` → `http://localhost:8080` 동일 출처 프록시를 기본으로 사용하고, 향후 Vercel 호스팅 전환을 위해 `VITE_API_BASE_URL` 오버라이드를 지원한다. 선물 생성은 요청 시작 시 `Idempotency-Key` UUID를 생성해 실패 재시도 시 동일 키를 재사용한다.
+- **변경 전 → 후**: `auth-service` 테스트 4 → 8건(데모 로그인·비활성 프로필 4건 추가), `gateway` 테스트 5 → 7건(데모 경로 허용·차단 2건 추가), `frontend/` SPA 및 Vitest 0 → 5건 추가. 성능 설정 변경이 없어 k6는 미측정이다.
+- **검증 (Red → Green)**:
+  - **백엔드 Red**: `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :auth-service:test --tests "*DemoAuth*" :gateway:test --tests "*GatewaySecurityTest.*DemoAuth*" --tests "*GatewaySecurityTest.blocksOtherAuth*" --continue --rerun` → `auth-service` 4건 중 3실패(`DemoAuthTest` 3건 404), `gateway` 2건 중 1실패(`permitsDemoAuthEndpointsWithoutBearerAndRoutesToAuth` 401).
+  - **백엔드 Green**: `DemoAuthController`/`DemoAccount`/`AuthErrorCode` 및 `GatewaySecurity`/라우트 추가 후 `.\gradlew.bat :auth-service:test :gateway:test --rerun` → `auth-service` 8통과·`gateway` 7통과(실패·오류·생략 0).
+  - **프론트엔드 Red → Green**: `cd frontend; npm test` 최초 실행 시 모듈 부재 2스위트 실패(Red) → Bulletproof React 구현 후 `npm test` 2스위트 5통과 0실패(Green, 중간 테스트 쿼리 2건 및 `vite-env.d.ts` 보정 후 재검증), `npm run build`(`tsc -b && vite build`) 성공.
+  - **미검증 범위**: 전체 `./gradlew build`, `:sealed-service:test`, `:notification-service:test`, 실제 브라우저 기동 E2E 및 k6 부하는 이번 작업 범위에서 제외해 미실행.
