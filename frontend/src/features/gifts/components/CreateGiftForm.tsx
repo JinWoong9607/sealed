@@ -1,20 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { createUuid } from '@/lib/uuid';
 import { ApiError } from '@/types/api';
 import { createGift } from '../api/create-gift';
 import type { GiftDetail } from '../types';
 import { GiftStatusBadge } from './GiftStatusBadge';
-
-function createUuid(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-}
 
 function defaultRevealAtLocal(): string {
   const future = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -99,25 +89,43 @@ export function CreateGiftForm({ defaultRecipientId }: CreateGiftFormProps) {
       {created && (
         <div role="status" className="alert alert--success">
           선물 #{created.id}이(가) 생성되었습니다. 상태: <GiftStatusBadge status={created.status} />{' '}
+          <Link to={`/gifts/${created.id}`}>상세·결제하기</Link> ·{' '}
           <Link to="/gifts">선물함으로 이동</Link>
         </div>
       )}
 
       <form className="form-grid" onSubmit={handleSubmit}>
-        <div className="field">
-          <label htmlFor="recipientId">수신자 ID</label>
-          <input
-            id="recipientId"
-            name="recipientId"
-            type="number"
-            min={1}
-            required
-            value={recipientId}
-            onChange={(e) => {
-              setRecipientId(e.target.value);
-              resetIdempotencyKey();
-            }}
-          />
+        <div className="form-row">
+          <div className="field">
+            <label htmlFor="recipientId">수신자 ID</label>
+            <input
+              id="recipientId"
+              name="recipientId"
+              type="number"
+              min={1}
+              required
+              value={recipientId}
+              onChange={(e) => {
+                setRecipientId(e.target.value);
+                resetIdempotencyKey();
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="revealAt">공개 시각</label>
+            <input
+              id="revealAt"
+              name="revealAt"
+              type="datetime-local"
+              required
+              value={revealAt}
+              onChange={(e) => {
+                setRevealAt(e.target.value);
+                resetIdempotencyKey();
+              }}
+            />
+          </div>
         </div>
 
         <div className="field">
@@ -126,6 +134,7 @@ export function CreateGiftForm({ defaultRecipientId }: CreateGiftFormProps) {
             id="title"
             name="title"
             type="text"
+            placeholder="예: 1년 뒤 너에게 보내는 편지"
             required
             value={title}
             onChange={(e) => {
@@ -140,25 +149,11 @@ export function CreateGiftForm({ defaultRecipientId }: CreateGiftFormProps) {
           <textarea
             id="content"
             name="content"
+            placeholder="공개 시각이 될 때까지 수신자에게 봉인되어 보관됩니다."
             required
             value={content}
             onChange={(e) => {
               setContent(e.target.value);
-              resetIdempotencyKey();
-            }}
-          />
-        </div>
-
-        <div className="field">
-          <label htmlFor="revealAt">공개 시각</label>
-          <input
-            id="revealAt"
-            name="revealAt"
-            type="datetime-local"
-            required
-            value={revealAt}
-            onChange={(e) => {
-              setRevealAt(e.target.value);
               resetIdempotencyKey();
             }}
           />
