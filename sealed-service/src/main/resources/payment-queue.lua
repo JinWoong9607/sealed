@@ -1,5 +1,5 @@
 -- One FIFO promotion per call. Admission tokens are generation fences for delayed releases.
-local waiting, expiry, active, tokens, sequence = unpack(KEYS)
+local waiting, expiry, active, tokens, sequence, owners = unpack(KEYS)
 local op, member, token = unpack(ARGV)
 local cap, slots, waitMs, admitMs = tonumber(ARGV[4]), tonumber(ARGV[5]), tonumber(ARGV[6]), tonumber(ARGV[7])
 local clock = redis.call('TIME')
@@ -9,6 +9,7 @@ local function remove(id)
     redis.call('ZREM', expiry, id)
     redis.call('ZREM', active, id)
     redis.call('HDEL', tokens, id)
+    redis.call('HDEL', owners, id)
 end
 if op == 'release' then
     if redis.call('HGET', tokens, member) == token then remove(member) end
@@ -32,6 +33,13 @@ if op == 'join' and not redis.call('ZSCORE', expiry, member) then
     if redis.call('ZCARD', expiry) >= cap then return 'FULL' end
     redis.call('ZADD', waiting, redis.call('INCR', sequence), member)
     redis.call('ZADD', expiry, now + waitMs, member)
+    redis.call('HSET', owners, member, token)
+end
+if op == 'poll' then
+    if redis.call('HGET', owners, member) ~= token then return 'UNVERIFIED' end
+    if redis.call('ZCARD', active) < slots and redis.call('ZCARD', waiting) > 0 then
+        return 'PROMOTE'
+    end
 end
 if op == 'promote' and redis.call('ZCARD', active) < slots then
     local head = redis.call('ZPOPMIN', waiting, 1)[1]

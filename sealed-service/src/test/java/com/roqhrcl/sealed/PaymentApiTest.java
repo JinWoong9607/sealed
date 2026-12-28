@@ -56,7 +56,7 @@ class PaymentApiTest {
     @AfterEach
     void clean() {
         redis.delete(java.util.List.of("m33-test:waiting", "m33-test:expiry", "m33-test:active",
-                "m33-test:tokens", "m33-test:sequence"));
+                "m33-test:tokens", "m33-test:sequence", "m33-test:owners"));
         db.update("DELETE FROM payments");
         db.update("DELETE FROM sealed_gifts");
     }
@@ -632,5 +632,44 @@ class PaymentApiTest {
             db.execute("DROP TRIGGER IF EXISTS hold_concurrent_reregister ON payment_admissions");
             db.execute("DROP FUNCTION IF EXISTS hold_concurrent_reregister()");
         }
+    }
+
+    @Test
+    void waitingPollAvoidsDatabaseReadWhileEnforcingOwnership() throws Exception {
+        admit(id);
+        long next = another("waiting-a2");
+        join(next).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WAITING"))
+                .andExpect(jsonPath("$.rank").value(1));
+
+        var pool = Executors.newSingleThreadExecutor();
+        try (var lock = source.getConnection(); var statement = lock.createStatement()) {
+            lock.setAutoCommit(false);
+            statement.execute("LOCK TABLE sealed_gifts IN ACCESS EXCLUSIVE MODE");
+            var poll = pool.submit(() -> mvc.perform(get(queue(next)).with(jwt().jwt(j -> j.subject("7"))))
+                    .andReturn().getResponse());
+            try {
+                var response = poll.get(1500, TimeUnit.MILLISECONDS);
+                assertThat(response.getStatus()).isEqualTo(200);
+                var json = new tools.jackson.databind.ObjectMapper().readTree(response.getContentAsString());
+                assertThat(json.path("status").asString()).isEqualTo("WAITING");
+                assertThat(json.path("rank").asLong()).isEqualTo(1L);
+            } finally {
+                lock.rollback();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // Ownership and not-in-queue errors must remain identical to DB-backed checks.
+        mvc.perform(get(queue(next)).with(jwt().jwt(j -> j.subject("8")))).andExpect(status().isNotFound());
+        long unjoined = another("unjoined-a2");
+        mvc.perform(get(queue(unjoined)).with(jwt().jwt(j -> j.subject("7")))).andExpect(status().isConflict());
+
+        // Once the active slot is released, polling promotes and admits normally.
+        mvc.perform(delete(queue(id)).with(jwt().jwt(j -> j.subject("7")))).andExpect(status().isNoContent());
+        mvc.perform(get(queue(next)).with(jwt().jwt(j -> j.subject("7"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ADMITTED"))
+                .andExpect(jsonPath("$.token").isNotEmpty());
     }
 }
