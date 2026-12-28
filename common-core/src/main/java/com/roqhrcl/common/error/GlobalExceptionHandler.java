@@ -1,5 +1,6 @@
 package com.roqhrcl.common.error;
 
+import com.roqhrcl.common.observability.RequestTrace;
 import java.sql.SQLException;
 import java.util.UUID;
 import org.postgresql.util.PSQLException;
@@ -28,7 +29,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class, SQLException.class})
     public ProblemDetail handleDatabase(Exception error) {
-        String traceId = UUID.randomUUID().toString();
+        String traceId = RequestTrace.normalizeOrGenerate(RequestTrace.current());
         String state = "unknown";
         String constraint = "unknown";
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
@@ -51,7 +52,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception error) {
-        String traceId = UUID.randomUUID().toString();
+        String traceId = RequestTrace.normalizeOrGenerate(RequestTrace.current());
         logger.error("traceId=" + traceId + " code=INTERNAL_ERROR exception=" + error.getClass().getSimpleName());
         return failure(traceId, "INTERNAL_ERROR");
     }

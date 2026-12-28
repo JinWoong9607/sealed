@@ -177,3 +177,18 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
   - **백엔드 Green**: `DemoAuthController`/`DemoAccount`/`AuthErrorCode` 및 `GatewaySecurity`/라우트 추가 후 `.\gradlew.bat :auth-service:test :gateway:test --rerun` → `auth-service` 8통과·`gateway` 7통과(실패·오류·생략 0).
   - **프론트엔드 Red → Green**: `cd frontend; npm test` 최초 실행 시 모듈 부재 2스위트 실패(Red) → Bulletproof React 구현 후 `npm test` 2스위트 5통과 0실패(Green, 중간 테스트 쿼리 2건 및 `vite-env.d.ts` 보정 후 재검증), `npm run build`(`tsc -b && vite build`) 성공.
   - **미검증 범위**: 전체 `./gradlew build`, `:sealed-service:test`, `:notification-service:test`, 실제 브라우저 기동 E2E 및 k6 부하는 이번 작업 범위에서 제외해 미실행.
+
+### 2026-12-28 M4 경량 PLG 관측성 스택 및 `X-Request-Id` / MDC 추적 구현
+
+- **ELK 대신 PLG(Prometheus + Loki + Promtail + Grafana) 선택 근거**:
+  - 로컬 단일 PC/소규모 데모 환경에서 Elasticsearch + Logstash(ELK)는 JVM 힙과 풀텍스트 역색인 메모리 비용이 커 백엔드 4개 서비스·PostgreSQL·Redis·Redpanda와 공존하기 부담스럽다.
+  - Loki는 로그 본문 풀텍스트 인덱싱 대신 라벨(`service`, `level`)과 구조화 메타데이터(`traceId`)만 인덱싱해 메모리 점유가 작고, Prometheus(`/actuator/prometheus`)와 같은 Grafana UI에서 메트릭(HikariCP·HTTP RPS/p95·JVM 힙/GC)과 `traceId` 기반 로그를 함께 조회할 수 있다.
+  - 기존 `compose.yaml`을 수정하지 않고 `compose.monitoring.yml` + `infra/monitoring/`로 분리해, 기능 개발·테스트 시에는 모니터링 오버헤드 없이 기존 스택만 띄울 수 있게 했다.
+- **보안 및 추적 설계**:
+  - 4개 서비스(`gateway`, `auth-service`, `sealed-service`, `notification-service`)에 Actuator + Micrometer Prometheus를 추가하되, 최소 노출 원칙에 따라 `GET /actuator/health`, `/actuator/health/**`, `/actuator/prometheus`만 허용(`show-details: never`)하고 나머지 API·메서드는 기존 JWT 인증(`401`/`503`)을 유지했다.
+  - `RequestTrace`는 `X-Request-Id`를 `[a-zA-Z0-9._-]{1,64}`로 정규화·검증(CRLF 로그 인젝션 차단)하고, `Gateway` `RequestIdFilter` → Servlet `RequestTraceFilter`(MDC `traceId`) → `OutboxWriter`/`V15__outbox_trace_id.sql` → `OutboxDispatcher`(Kafka `X-Request-Id` 헤더) → `NotificationConsumer`(MDC `traceId`)까지 연결했다. 선물 본문·JWT·비밀값 로깅 금지(M1 원칙)를 유지한다.
+- **변경 전 → 후**: 관측성 테스트 0 → 8건 추가(모듈당 2건), Flyway `sealed-service` V14 → V15, 모니터링 Compose 0 → 1개(`compose.monitoring.yml` + Grafana 대시보드 1종). 성능 설정 변경이 없어 k6는 미측정.
+- **검증 (Red → Green)**:
+  - **Red**: `GatewayObservabilityTest`, `AuthObservabilityTest`, `ObservabilityTest`, `NotificationObservabilityTest` 작성 후 실행 → 4개 모듈 총 8건 중 8실패(Actuator 401/404, `X-Request-Id` 헤더·Outbox `trace_id`·소비자 MDC 미구현).
+  - **Green**: `common-core` 추적/Outbox 전파·Actuator 설정·V15 적용 후 `.\gradlew.bat test --rerun` 실행 시 `ObservabilityTest`가 `OutboxRelayTest`의 공유 토픽(`RELAY`)과 충돌해 1건 실패 → 전용 토픽(`outbox-trace-test`) 분리 후 `.\gradlew.bat test` 재실행 → **`auth-service` 10, `gateway` 9, `sealed-service` 86, `notification-service` 11, 총 116통과 0실패·오류·생략**(`common-core:test`는 `NO-SOURCE`).
+  - **Compose 검증**: `docker compose -f compose.yaml -f compose.monitoring.yml config --quiet` 통과(`COMPOSE_CONFIG_OK`). 모니터링 컨테이너 실제 기동·스크랩 확인 및 k6는 이번 범위 외 미실행.

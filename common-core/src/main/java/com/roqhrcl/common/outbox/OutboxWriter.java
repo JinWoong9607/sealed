@@ -1,6 +1,7 @@
 package com.roqhrcl.common.outbox;
 
 import com.roqhrcl.common.event.EventEnvelope;
+import com.roqhrcl.common.observability.RequestTrace;
 import jakarta.persistence.EntityManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,7 +30,7 @@ public class OutboxWriter {
                 envelope.eventType(),
                 topic,
                 payload,
-                envelope.occurredAt(), sequence);
+                envelope.occurredAt(), sequence, RequestTrace.current());
         entityManager.persist(event);
     }
 }
