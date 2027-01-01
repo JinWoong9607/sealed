@@ -260,3 +260,28 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
     - 첫 전체 회귀 실행에서 WSL2 시계 오차(34초)로 기존 시계 의존 테스트 13건(`GiftApiTest.invalidRequestsAndConflictingReplay`, `ObservabilityTest`, `OutboxRelayTest`, `RelayRecoveryTest` 10건) 환경 오류 발생(신규 채팅 7건은 통과). WSL2 시계를 호스트 UTC와 동기화(오차 1초, 검증 후 `systemd-timesyncd` 복원)하고 `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :gateway:test :sealed-service:test --rerun` 재실행 → **`gateway` 11통과, `sealed-service` 95통과, 실패·오류·생략 0건**을 JUnit XML로 확인.
     - 최종 `.\gradlew.bat build` 성공(`bootJar` 포함 전체 빌드 통과; `:auth-service:test`·`:notification-service:test`는 `UP-TO-DATE`, `:common-core:test`는 `NO-SOURCE`).
   - **미검증 범위**: 실제 다중 `sealed-service` 컨테이너 간 수동 Redis Pub/Sub 팬아웃 확인, 프론트엔드 UI 연동(범위 제외), k6 채팅 부하/성능 측정, `:auth-service:test`/`:notification-service:test` 강제 재실행(`--rerun`).
+
+### 2027-01-01 M5 채팅 백엔드 k6 부하 테스트 및 정합성 실측 (`perf/m5-chat-k6`)
+
+- **가설·목적**: M5 채팅 백엔드(`5505ece`, 프로덕션 코드·Flyway V1~V16·HikariCP `20` 기본값 무변경)에서 (1) Hot Room 단일 방 집중 쓰기 시 `SELECT ... FOR UPDATE` 행 락 직렬화 병목 지점, (2) Multi Room 50개 방 분산 쓰기의 병렬화 개선 폭, (3) 20% 중복 `clientMsgId` 재전송과 `GET ?afterSeq=` 복구 혼재 시 정합성, (4) Gateway `/ws/chat` STOMP 실시간 push 지연을 실측했다.
+- **스크립트·문서·실행 환경·결과 파일**:
+  - 스크립트·가이드: [docs/m5-chat-bench/README.md](m5-chat-bench/README.md), [hot-room.js](m5-chat-bench/hot-room.js), [multi-room.js](m5-chat-bench/multi-room.js), [idempotency-recovery.js](m5-chat-bench/idempotency-recovery.js), [stomp-latency.js](m5-chat-bench/stomp-latency.js), [verify.sql](m5-chat-bench/verify.sql)
+  - 환경: Windows 11 Pro (Ryzen 7 5700X3D 8C/16T, 31.9 GB RAM), Azul JDK 17.0.16, `k6 v2.4.0`, WSL2 Docker(PostgreSQL 17 `max_connections=200` · Redis 8, 측정 중 시계 고정 후 복원), 단일 인스턴스 `gateway(18080)` + `sealed-service(18081, HikariCP=20)` + `auth-service(18082, demo 프로필)`.
+  - 결과 원본: 로컬 `build/m5chatbench/results.json`.
+- **실측 비교 수치 (워밍업 5 VU × 5s 후 실행)**:
+  - **S1 Hot Room (1개 방, 10 / 50 / 100 VU × 30s)**:
+    - 10 VU: `329.8 TPS` (`p50 32.28 / p95 42.14 / p99 55.67 ms`, 오류율 `0.00%`, 9,903건)
+    - 50 VU: `328.1 TPS` (`p50 100.12 / p95 279.80 / p99 1,428.83 ms`, 오류율 `0.00%`, 9,893건)
+    - 100 VU: `327.4 TPS` (`p50 252.99 / p95 440.60 / p99 1,478.08 ms`, 오류율 `0.00%`, 9,922건)
+  - **S2 Multi Room (50개 방, 10 / 50 / 100 VU × 30s)**:
+    - 10 VU: `1,121.5 TPS` (**3.40배**, `p50 8.27 / p95 12.28 / p99 15.30 ms`, 오류율 `0.00%`, 33,654건)
+    - 50 VU: `1,536.5 TPS` (**4.68배**, `p50 31.77 / p95 44.47 / p99 53.93 ms`, 오류율 `0.00%`, 46,131건)
+    - 100 VU: `1,526.2 TPS` (**4.66배**, `p50 64.59 / p95 109.51 / p99 121.80 ms`, 오류율 `0.00%`, 45,870건)
+  - **S3 멱등성(20% 중복) + `afterSeq` 복구 (10개 방, 50 VU × 30s)**:
+    - 전체 `1,543.0 HTTP TPS` (`fresh 34,243건` p50/p95/p99 `32.89/56.36/76.52 ms`, `dup 8,679건` `22.13/34.78/42.82 ms`, `recover 3,409건` `22.40/34.23/44.70 ms`), 모든 오류율 **`0.00%`**. 사후 10개 방 중간 구간(`floor(maxSeq/2)→maxSeq`) 커서 스캔 **17,125건 누락·역순·중복 0건**.
+  - **S4 STOMP 실시간 Push 지연 (Gateway `/ws/chat`, 구독 10 VU + 발행 4 VU × 20s)**:
+    - STOMP 연결 `10/10`, REST `1,415건` (`p50 6.11 / p95 7.77 / p99 8.82 ms`) → STOMP 수신 **`14,150/14,150건 (100.0%)`**, 종단 간 push 지연 **`p50 6.00 / p95 8.00 / p99 9.00 ms`**, 오류율 `0.00%`.
+- **근거·해석 및 검증 결과**:
+  - 전 시나리오 누적 191,031건 저장 메시지(+8,679건 중복 재전송)에서 `verify.sql` 기준 `rooms_with_seq_gap_or_mismatch = 0`, `dup_room_seq_groups = 0`, `dup_client_msg_id_groups = 0`을 확인했다.
+  - 단일 방은 `FOR UPDATE` 직렬화로 ~328 TPS가 상한이며 50 VU 이상에서 tail latency(`p99` ~1.4s)가 튀나, 방 분산 시 4.68배(1,536 TPS)까지 선형 확장되고 50→100 VU에서 `HikariCP=20`과 단일 호스트 자원에서 포화됐다. 선물 1:1 채팅 도메인 특성상 현행 설계·기본값을 유지한다.
+  - **미측정/미검증**: 다중 `sealed-service` 컨테이너 간 크로스 인스턴스 STOMP 팬아웃, 부하 중 실시간 피크 CPU(`docker stats`는 단계 직후 표본만 수집), 장기 지속 부하.
