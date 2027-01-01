@@ -16,7 +16,11 @@ public enum SealedErrorCode implements ErrorCode {
     IDEMPOTENCY_KEY_CONFLICT(409, "다른 예약에 사용된 키입니다"),
     SEALED_ALREADY_REVEALED(409, "이미 공개된 선물입니다"),
     SEALED_NOT_FOUND(404, "SEALED를 찾을 수 없습니다"),
-    SEALED_NOT_REVEALED(409, "아직 공개 시각이 아닙니다");
+    SEALED_NOT_REVEALED(409, "아직 공개 시각이 아닙니다"),
+    CHAT_ROOM_NOT_FOUND(404, "채팅방을 찾을 수 없습니다"),
+    CHAT_FORBIDDEN(403, "채팅방 참여자만 접근할 수 있습니다"),
+    INVALID_CHAT_MESSAGE(400, "채팅 메시지 요청을 확인하세요"),
+    INVALID_CHAT_REQUEST(400, "채팅 조회 요청을 확인하세요");
 
     private final int status;
     private final String message;
