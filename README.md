@@ -167,6 +167,7 @@ npm run dev
 
 - 기본 접속 주소: `http://localhost:5173` (Vite dev server가 `/api/*` → `http://localhost:8080`으로 프록시)
 - 외부 호스팅(Vercel 등) 전환 시 `VITE_API_BASE_URL` 환경변수로 API 오리진을 지정할 수 있다.
+- `sealed-be` / `sealed-fe` 워크트리 기준 분리 실행·CORS/WebSocket Origin 환경변수 계약은 [docs/be-fe-operations.md](docs/be-fe-operations.md)를 참고한다.
 
 ### 4. PLG 모니터링 스택 실행 (선택)
 
