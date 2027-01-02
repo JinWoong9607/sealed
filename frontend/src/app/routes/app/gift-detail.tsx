@@ -117,6 +117,10 @@ export function GiftDetailRoute() {
                 onCancel={() => void handleCancel()}
               />
 
+              <Link className="btn btn--ghost" to={`/gifts/${gift.id}/chat`}>
+                선물 채팅
+              </Link>
+
               {isSender && (
                 <PaymentCheckoutPanel
                   giftId={gift.id}
