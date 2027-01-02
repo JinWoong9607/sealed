@@ -87,9 +87,9 @@ export function DemoLoginForm({ onSuccess }: DemoLoginFormProps) {
       )}
 
       {loadingAccounts ? (
-        <p className="muted" style={{ marginTop: 20 }}>
-          데모 계정 목록을 불러오는 중...
-        </p>
+        <div className="account-list" role="status">
+          <span className="muted">데모 계정 목록을 불러오는 중...</span>
+        </div>
       ) : (
         <div className="account-list">
           {accounts.map((acc) => {

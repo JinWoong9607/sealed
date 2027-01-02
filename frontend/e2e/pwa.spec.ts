@@ -33,12 +33,16 @@ test('offers installation only when the browser provides a prompt', async ({ pag
   await page.route('**/api/auth/demo-accounts', route => route.fulfill({ json: [] }));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /데모 로그인/ })).toBeVisible();
+  const heading = page.getByRole('heading', { name: /데모 로그인/ });
+  const top = (await heading.boundingBox())!.y;
   await page.evaluate(() => {
     const event = new Event('beforeinstallprompt', { cancelable: true });
     Object.assign(event, { prompt: async () => { document.title = 'install requested'; } });
     window.dispatchEvent(event);
   });
   const button = page.getByRole('button', { name: 'SEALED 앱 설치' });
+  await expect(button).toBeVisible();
+  expect(Math.abs((await heading.boundingBox())!.y - top)).toBeLessThan(3);
   await button.click();
   await expect(page).toHaveTitle('install requested');
   await expect(button).toHaveCount(0);

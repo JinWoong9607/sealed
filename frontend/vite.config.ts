@@ -9,7 +9,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      injectRegister: 'script',
+      injectRegister: 'script-defer',
       manifest: {
         id: '/',
         name: 'SEALED — 시간을 봉인하는 선물',
@@ -30,7 +30,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['index.html', 'assets/*.{js,css}', 'sealed-*.png', 'manifest.webmanifest'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/(api|ws)(?:[/?]|$)/],
+        navigateFallbackDenylist: [/^\/robots\.txt(?:\?|$)/, /^\/(api|ws)(?:[/?]|$)/],
         cleanupOutdatedCaches: true,
       },
     }),
