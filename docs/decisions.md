@@ -323,3 +323,8 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
   - **TDD 검증 (Red → Green)**:
     - **Red**: `.\gradlew.bat :gateway:test --tests "*GatewaySecurityTest.handlesCorsPreflight*" --rerun` → 1건 실행, 1실패(`OPTIONS /api/chat/rooms/10/read` 401 반환).
     - **Green**: `GatewaySecurity`에 WebFlux CORS 화이트리스트 추가 및 `routesChatRestAndRoomEndpointsWithBearer`에 `PUT /api/chat/rooms/10/read` 검증 포함 후 `.\gradlew.bat :gateway:test --rerun` → **12통과 0실패·오류·생략**(기존 11 → 12). `:gateway` 및 문서만 변경해 타 모듈 재실행·k6는 미수행(미측정).
+
+### 2027-01-02 README M4 튜닝 코드(A1·A2·B1·C1) 설명 보강 (`main`)
+
+- **선택과 근거**: 루트 `README.md`의 `성능 실측 및 M4 튜닝 결과 (k6)` 표가 사전 정의 없이 `A1`·`A2`·`B1`·`C1` 코드를 사용해 문맥 없이 의미를 파악하기 어려웠다. `docs/m4-bench/README.md`의 실제 실험 정의를 기준으로 `A1`(HikariCP 풀 `10 → 20`), `A2`(Redis `owners` 해시 + 단일 Lua `poll`로 대기 폴링 DB 조회 제거), `B1`(`RefundWorker` 주기 `5000ms → 1000ms`), `C1`(`capacity=50` / `80 VU` 429 스파이크 검증) 요약 표를 비교표 직전에 추가했다.
+- **변경 전 → 후**: `README.md` M4 튜닝 항목 정의 표 `0 → 1개`(4항목). 문서만 변경해 코드·테스트·k6 성능 측정은 미실행(미측정). `git diff --check` 통과.

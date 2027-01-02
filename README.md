@@ -85,6 +85,15 @@ flowchart LR
 
 모든 성능 설정값은 추측 대신 동일 환경(Windows JDK 17, k6 v2.4.0, WSL2 Docker PG 17·Redis 8·Redpanda v24.2.7)에서 기준선과 후보안을 통제 비교해 결정했다.
 
+### M4 튜닝 항목 정의
+
+| 코드 | 대상 | 변경 내용 | 해결하려는 병목 |
+| :---: | --- | --- | --- |
+| **A1** | HikariCP 커넥션 풀 | `maximum-pool-size` `10 → 20` | 60 VU 동시 결제·대기열 폴링 시 기본 풀(10) 포화로 인한 대기 지연 해소 |
+| **A2** | 대기열 폴링 경로 | Redis `owners` 해시 + 단일 Lua `poll` 도입 | 대기(`WAITING`) 중 `GET /payment-queue`마다 발생하던 PostgreSQL 소유자 조회(`1회 → 0회`) 제거 |
+| **B1** | 보상 환불 워커 | `payment.refund.interval-ms` `5000ms → 1000ms` | 10% 취소 부하가 초당 20건 처리 상한을 넘겨 `REFUND_PENDING`이 누적되던 문제 해소(초당 100건 상한) |
+| **C1** | 대기열 백프레셔 검증 | `capacity=50`에 `80 VU` 스파이크 부하 인가 | 정원 초과 상황에서 `429 QUEUE_FULL` 거절 및 정합성(중복·누수 0건) 유지 여부 검증 |
+
 ### M4 60 VU 비교 (`slots=16, capacity=200`, 30초 연속 부하 · 종료 6.5초 후 드레인 집계)
 
 | 지표 | 기준선 (`pool=10, refund=5000ms`) | A1+B1 (`pool=20, refund=1000ms`) | **A1+A2+B1 (최종 적용)** | 변화 |
