@@ -324,6 +324,11 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
     - **Red**: `.\gradlew.bat :gateway:test --tests "*GatewaySecurityTest.handlesCorsPreflight*" --rerun` → 1건 실행, 1실패(`OPTIONS /api/chat/rooms/10/read` 401 반환).
     - **Green**: `GatewaySecurity`에 WebFlux CORS 화이트리스트 추가 및 `routesChatRestAndRoomEndpointsWithBearer`에 `PUT /api/chat/rooms/10/read` 검증 포함 후 `.\gradlew.bat :gateway:test --rerun` → **12통과 0실패·오류·생략**(기존 11 → 12). `:gateway` 및 문서만 변경해 타 모듈 재실행·k6는 미수행(미측정).
 
+### 2027-01-02 README M4 튜닝 코드(A1·A2·B1·C1) 설명 보강 (`main`)
+
+- **선택과 근거**: 루트 `README.md`의 `성능 실측 및 M4 튜닝 결과 (k6)` 표가 사전 정의 없이 `A1`·`A2`·`B1`·`C1` 코드를 사용해 문맥 없이 의미를 파악하기 어려웠다. `docs/m4-bench/README.md`의 실제 실험 정의를 기준으로 `A1`(HikariCP 풀 `10 → 20`), `A2`(Redis `owners` 해시 + 단일 Lua `poll`로 대기 폴링 DB 조회 제거), `B1`(`RefundWorker` 주기 `5000ms → 1000ms`), `C1`(`capacity=50` / `80 VU` 429 스파이크 검증) 요약 표를 비교표 직전에 추가했다.
+- **변경 전 → 후**: `README.md` M4 튜닝 항목 정의 표 `0 → 1개`(4항목). 문서만 변경해 코드·테스트·k6 성능 측정은 미실행(미측정). `git diff --check` 통과.
+
 ### 2027-01-02 Vite Preview(`:4173`) 기본 Origin 추가 및 채팅 WebSocket `403` 재연결 원인 해소 (`fix/local-preview-origin`)
 
 - **원인과 선택 근거**: `vite preview` 기본 포트(`:4173`)와 별도 프리뷰 프록시 포트(`:4193`)에서 프로덕션 빌드 Lighthouse 실측 중 (1) `:4173`의 브라우저 `POST` 요청이 `403`으로 거절됐고, (2) `:4193`에서 `/ws/chat` WebSocket 업그레이드 `101` 직후 STOMP 재연결이 반복됐다. 라이브 Gateway 로그 확인 결과 Spring Cloud Gateway가 클라이언트 측 `101`을 먼저 수락한 뒤 업스트림 `sealed-service(:8081)`로 `Origin: http://localhost:4193`을 전달했고, `ChatWebSocketConfig` 기본 화이트리스트(`:3000`, `:5173`)에 없는 Origin이라 업스트림이 `403`(`WebSocketClientHandshakeException: Invalid handshake response getStatus: 403`)으로 거절하며 소켓이 즉시 닫힌 것이 원인이었다(STOMP 프로토콜 자체는 정상). 로컬 프로덕션 프리뷰(`npm run preview`)가 별도 환경변수 없이 동작하도록 `GatewaySecurity`와 `ChatWebSocketConfig` 기본 화이트리스트에 `http://localhost:4173,http://127.0.0.1:4173`을 추가하고 `.env.example`·`docs/be-fe-operations.md`를 동기화했다(운영 환경은 `GATEWAY_CORS_ALLOWED_ORIGINS`·`CHAT_WS_ALLOWED_ORIGINS`로 덮어씀).
