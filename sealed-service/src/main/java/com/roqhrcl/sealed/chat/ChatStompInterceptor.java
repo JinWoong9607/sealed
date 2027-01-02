@@ -1,8 +1,12 @@
 package com.roqhrcl.sealed.chat;
 
 import java.security.Principal;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.MessageDeliveryException;
@@ -22,10 +26,17 @@ class ChatStompInterceptor implements ChannelInterceptor {
 
     private final JwtDecoder jwtDecoder;
     private final ChatService chatService;
+    private final Clock clock;
 
-    ChatStompInterceptor(JwtDecoder jwtDecoder, ChatService chatService) {
+    @Autowired
+    ChatStompInterceptor(JwtDecoder jwtDecoder, ChatService chatService, ObjectProvider<Clock> clockProvider) {
+        this(jwtDecoder, chatService, clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    ChatStompInterceptor(JwtDecoder jwtDecoder, ChatService chatService, Clock clock) {
         this.jwtDecoder = jwtDecoder;
         this.chatService = chatService;
+        this.clock = clock;
     }
 
     @Override
@@ -67,8 +78,12 @@ class ChatStompInterceptor implements ChannelInterceptor {
 
     private void authorizeSubscribe(StompHeaderAccessor accessor) {
         Principal principal = accessor.getUser();
-        if (principal == null) {
+        if (!(principal instanceof JwtAuthenticationToken jwtAuth)) {
             throw new MessageDeliveryException("Unauthenticated STOMP SUBSCRIBE");
+        }
+        Instant expiresAt = jwtAuth.getToken().getExpiresAt();
+        if (expiresAt == null || !expiresAt.isAfter(clock.instant())) {
+            throw new MessageDeliveryException("Expired JWT");
         }
         String destination = accessor.getDestination();
         if (destination == null) {

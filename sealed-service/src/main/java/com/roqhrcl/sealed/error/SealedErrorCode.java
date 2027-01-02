@@ -19,6 +19,8 @@ public enum SealedErrorCode implements ErrorCode {
     SEALED_NOT_REVEALED(409, "아직 공개 시각이 아닙니다"),
     CHAT_ROOM_NOT_FOUND(404, "채팅방을 찾을 수 없습니다"),
     CHAT_FORBIDDEN(403, "채팅방 참여자만 접근할 수 있습니다"),
+    CHAT_LOCK_TIMEOUT(503, "채팅방 요청이 많아 잠시 후 다시 시도하세요"),
+    CHAT_RATE_LIMITED(429, "채팅 메시지 전송 요청이 너무 많습니다"),
     INVALID_CHAT_MESSAGE(400, "채팅 메시지 요청을 확인하세요"),
     INVALID_CHAT_REQUEST(400, "채팅 조회 요청을 확인하세요");
 
