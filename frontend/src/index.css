@@ -1,33 +1,8 @@
-:root {
-  --bg: #f6f2ea;
-  --bg-accent: radial-gradient(circle at 12% 8%, rgba(155, 44, 44, 0.06), transparent 36%),
-    radial-gradient(circle at 88% 12%, rgba(183, 131, 56, 0.09), transparent 34%);
-  --surface: #fffdf9;
-  --surface-subtle: #faf6ee;
-  --border: #e5ddd0;
-  --border-strong: #d5c9b6;
-  --text: #1c1917;
-  --muted: #6c645a;
-  --primary: #9b2c2c;
-  --primary-hover: #7d2020;
-  --primary-soft: #f9ecea;
-  --gold: #a37028;
-  --gold-soft: #fbf3e2;
-  --indigo: #2c4a63;
-  --indigo-soft: #eaf1f6;
-  --success: #1f6a4a;
-  --success-soft: #e6f4ec;
-  --danger: #b42318;
-  --danger-soft: #fdeceb;
-  --neutral-soft: #efeae0;
-  --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.04), 0 4px 12px rgba(28, 25, 23, 0.04);
-  --shadow-md: 0 8px 28px rgba(28, 25, 23, 0.07), 0 1px 3px rgba(28, 25, 23, 0.04);
-  --radius: 16px;
-  --radius-sm: 10px;
-  --font-serif: 'Noto Serif KR', Georgia, serif;
-  --font-sans: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-}
+@layer theme, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import '@fontsource-variable/figtree/index.css';
+@import './styles/tokens.css';
 
 * {
   box-sizing: border-box;
@@ -55,7 +30,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: rgba(255, 253, 249, 0.88);
+  background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
@@ -140,7 +115,7 @@ body {
   height: 22px;
   border-radius: 999px;
   background: var(--primary);
-  color: #fffdf9;
+  color: #ffffff;
   font-size: 0.72rem;
   font-weight: 700;
   display: inline-flex;
@@ -281,13 +256,13 @@ body {
 
 .btn--primary {
   background: var(--primary);
-  color: #fffdf9;
-  box-shadow: 0 2px 6px rgba(155, 44, 44, 0.22);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(109, 95, 209, 0.22);
 }
 
 .btn--primary:hover:not(:disabled) {
   background: var(--primary-hover);
-  box-shadow: 0 4px 12px rgba(155, 44, 44, 0.28);
+  box-shadow: 0 4px 12px rgba(109, 95, 209, 0.28);
 }
 
 .btn--ghost {
@@ -315,6 +290,9 @@ body {
 
 /* Account picker cards */
 .account-list {
+  /* Reserve both demo accounts, including the gap, while the API responds. */
+  --account-height: 80px;
+  min-height: calc(2 * var(--account-height) + 12px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -322,6 +300,7 @@ body {
 }
 
 .account-btn {
+  min-height: var(--account-height);
   width: 100%;
   text-align: left;
   padding: 16px 18px;
@@ -439,10 +418,10 @@ body {
   background: var(--surface-subtle);
 }
 
-.tab--active {
+.tab[data-state='active'] {
   color: var(--primary);
   background: var(--primary-soft);
-  border-color: #ecd0cc;
+  border-color: #dcd6fa;
 }
 
 /* Gift List */
@@ -563,7 +542,7 @@ body {
   margin-left: 6px;
   border-radius: 999px;
   background: var(--primary);
-  color: #fffdf9;
+  color: #ffffff;
   font-size: 0.72rem;
   font-weight: 700;
   font-family: var(--font-mono);
@@ -591,7 +570,7 @@ body {
 
 /* Stationery & Sealed Envelope */
 .content-box {
-  background: linear-gradient(180deg, #fffdf9 0%, #fcf8f0 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #fcf8f0 100%);
   border: 1px solid var(--border);
   border-top: 3px solid var(--gold);
   border-radius: 12px;
@@ -635,7 +614,7 @@ body {
 }
 
 .queue-box--ticket {
-  background: linear-gradient(135deg, #fffdf9 0%, #fbf5ea 100%);
+  background: linear-gradient(135deg, #ffffff 0%, #fbf5ea 100%);
   border: 1.5px dashed var(--gold);
 }
 
@@ -655,7 +634,7 @@ body {
   border-radius: 999px;
   background: var(--primary);
   display: inline-block;
-  box-shadow: 0 0 0 4px rgba(155, 44, 44, 0.16);
+  box-shadow: 0 0 0 4px rgba(109, 95, 209, 0.16);
 }
 
 .payment-meta {
@@ -792,7 +771,7 @@ body {
 .field textarea:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(155, 44, 44, 0.12);
+  box-shadow: 0 0 0 3px rgba(109, 95, 209, 0.12);
 }
 
 .field textarea {
@@ -845,6 +824,12 @@ body {
 
 /* Mobile-first responsive experience (<= 680px) */
 @media (max-width: 680px) {
+  .app-header {
+    backdrop-filter: none;
+    background: var(--surface);
+    padding-top: env(safe-area-inset-top);
+  }
+
   .app-header__inner {
     padding: 10px 16px;
     gap: 10px;
@@ -872,7 +857,7 @@ body {
   .session-controls .btn--ghost {
     padding: 6px 10px;
     font-size: 0.8rem;
-    min-height: 34px;
+    min-height: 44px;
   }
 
   /* Transform primary nav into a thumb-friendly fixed bottom tab bar */
@@ -888,7 +873,7 @@ body {
     border-radius: 0;
     border: none;
     border-top: 1px solid var(--border);
-    background: rgba(255, 253, 249, 0.94);
+    background: rgba(255, 255, 255, 0.94);
     backdrop-filter: blur(14px);
     padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 20px rgba(28, 25, 23, 0.06);
@@ -944,6 +929,8 @@ body {
     align-items: flex-start;
     gap: 4px;
   }
+
+  .account-list { --account-height: 130px; }
 
   .account-btn {
     flex-direction: column;
@@ -1024,4 +1011,61 @@ body {
     flex-direction: column;
     gap: 6px;
   }
+}
+
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.tabs[role="tablist"] { margin: 0; border: 0; padding: 4px; background: var(--surface-subtle); border-radius: 14px; gap: 2px; }
+.tabs .tab { margin: 0; border: 0; border-radius: 11px; font-size: .875rem; }
+.tabs .tab[data-state="active"] { color: var(--primary-hover); background: var(--surface); box-shadow: var(--shadow-sm); }
+[role="tabpanel"] { padding-top: 20px; }
+.gift-list-panel { min-height: 220px; }
+.gift-item { border-radius: 16px; }
+.gift-item:hover { background: var(--primary-soft); }
+.gift-link { overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .tabs .tab, .tabs + button { padding-inline: 7px; font-size: .8rem; }
+}
+
+.login-stack { width: min(100%, 480px); }
+/* Keep the centered card stable when the browser offers installation. */
+@media (min-width: 681px) {
+  .login-install { display: flow-root; min-height: 64px; }
+}
+.login-stack .auth-card { width: 100%; max-width: none; }
+.install-app { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 20px; }
+.install-app img, .offline-page img { border-radius: 24%; }
+.install-app p { font-size: .875rem; color: var(--muted); }
+.offline-page { display: grid; min-height: 100dvh; justify-items: center; align-content: center; padding: 24px; text-align: center; }
+.offline-page h1 { margin-top: 24px; }
+.offline-page p { color: var(--muted); margin: 8px 0 24px; }
+.network-note {
+  position: fixed;
+  z-index: 50;
+  top: calc(6px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: white;
+  padding: 7px 16px;
+  font-size: 13px;
+  border-radius: 24px;
+  width: max-content;
+  max-width: 92%;
+  pointer-events: none;
+}
+@media (max-width: 420px) {
+  .session-badge { display: none; }
+  .app-main .page-header { gap: 8px; }
+}
+@media (min-width: 960px) {
+  .app-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: start; }
+  .app-header { height: 100dvh; border-right: 1px solid var(--border); border-bottom: none; }
+  .app-header__inner { height: 100%; flex-direction: column; align-items: stretch; padding: 32px 18px; flex-wrap: nowrap; }
+  .nav-links, .session-controls { flex-direction: column; align-items: stretch; margin: 0; }
+  .session-controls { margin-top: auto; }
+  .session-badge { overflow-wrap: anywhere; }
+  .nav-links { background: none; padding: 0; border: none; gap: 8px; }
+  .nav-link { padding: 14px; gap: 12px; border-radius: 12px; }
+  .nav-link--active { background: var(--primary-soft); box-shadow: none; }
+  .app-main { min-width: 0; padding-inline: clamp(24px, 4vw, 60px); }
 }

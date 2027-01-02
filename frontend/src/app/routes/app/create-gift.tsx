@@ -1,5 +1,5 @@
 import { AuthedLayout } from '@/app/components/AuthedLayout';
-import { CreateGiftForm } from '@/features/gifts';
+import { CreateGiftForm } from '@/features/gifts/components/CreateGiftForm';
 import { useAuth } from '@/lib/auth';
 
 export function CreateGiftRoute() {

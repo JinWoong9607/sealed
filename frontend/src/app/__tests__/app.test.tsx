@@ -111,7 +111,8 @@ describe('Sealed Demo SPA', () => {
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
 
-    await user.click(screen.getByRole('tab', { name: '받은 선물' }));
+    await user.click(screen.getByRole('tab', { name: '보낸 선물' }));
+    await user.keyboard('{ArrowRight}');
     expect(await screen.findByText('받은 공개 선물')).toBeInTheDocument();
     expect(screen.getByText('공개됨')).toBeInTheDocument();
   });
@@ -209,8 +210,15 @@ describe('Sealed Demo SPA', () => {
     const nav = await screen.findByRole('navigation', { name: '주요 메뉴' });
     await user.click(within(nav).getByRole('link', { name: '선물 만들기' }));
 
-    await user.clear(screen.getByLabelText('수신자 ID'));
+    await user.clear(await screen.findByLabelText('수신자 ID'));
     await user.type(screen.getByLabelText('수신자 ID'), '2');
+    await user.type(screen.getByLabelText('제목'), '   ');
+    await user.type(screen.getByLabelText('본문'), '내용');
+    await user.click(screen.getByRole('button', { name: '선물 생성' }));
+    expect(await screen.findByText('제목을 입력하세요.')).toBeInTheDocument();
+    expect(capturedKeys).toHaveLength(0);
+    await user.clear(screen.getByLabelText('제목'));
+    await user.clear(screen.getByLabelText('본문'));
     await user.type(screen.getByLabelText('제목'), '새해 편지');
     await user.type(screen.getByLabelText('본문'), '새해 복 많이 받으세요');
     await user.clear(screen.getByLabelText('공개 시각'));
