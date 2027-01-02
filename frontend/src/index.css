@@ -1018,6 +1018,7 @@ body {
 .tabs .tab { margin: 0; border: 0; border-radius: 11px; font-size: .875rem; }
 .tabs .tab[data-state="active"] { color: var(--primary-hover); background: var(--surface); box-shadow: var(--shadow-sm); }
 [role="tabpanel"] { padding-top: 20px; }
+.gift-list-panel { min-height: 220px; }
 .gift-item { border-radius: 16px; }
 .gift-item:hover { background: var(--primary-soft); }
 .gift-link { overflow-wrap: anywhere; }

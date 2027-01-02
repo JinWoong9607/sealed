@@ -260,3 +260,26 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
     - 첫 전체 회귀 실행에서 WSL2 시계 오차(34초)로 기존 시계 의존 테스트 13건(`GiftApiTest.invalidRequestsAndConflictingReplay`, `ObservabilityTest`, `OutboxRelayTest`, `RelayRecoveryTest` 10건) 환경 오류 발생(신규 채팅 7건은 통과). WSL2 시계를 호스트 UTC와 동기화(오차 1초, 검증 후 `systemd-timesyncd` 복원)하고 `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :gateway:test :sealed-service:test --rerun` 재실행 → **`gateway` 11통과, `sealed-service` 95통과, 실패·오류·생략 0건**을 JUnit XML로 확인.
     - 최종 `.\gradlew.bat build` 성공(`bootJar` 포함 전체 빌드 통과; `:auth-service:test`·`:notification-service:test`는 `UP-TO-DATE`, `:common-core:test`는 `NO-SOURCE`).
   - **미검증 범위**: 실제 다중 `sealed-service` 컨테이너 간 수동 Redis Pub/Sub 팬아웃 확인, 프론트엔드 UI 연동(범위 제외), k6 채팅 부하/성능 측정, `:auth-service:test`/`:notification-service:test` 강제 재실행(`--rerun`).
+
+### 2027-01-02 프론트엔드 인증 화면 Lighthouse 모바일 LCP·CLS 최적화 (`perf/frontend-lighthouse`)
+
+- **가설·선택 근거**: 기준 커밋 `38b9eae`의 인증 화면 18회 실측에서 데스크톱은 전 화면 100점이었으나, 모바일 LCP가 `선물함 3.622s`, `선물 상세 3.015s`, `채팅방 3.164s`로 목표(`≤ 2.5s`)를 초과했고 선물함 CLS가 `0.0491`(설치 안내 배너 밀림 `+0.029`)이었다. 정적 부제가 LCP인 `선물 상세`까지 `3.015s`가 걸린 원인이 `main.tsx`의 최상위 `@fontsource-variable/noto-sans-kr` 동적 로드(`44 KiB` CSS + ~`100 KiB` 한글 woff2 대역폭 경합 및 폰트 완료 시 LCP 재계산)와 핵심 경로의 Lazy 청크 직렬 홉임을 확인해 사용자 승인 후 `F1 + R1 + C1`을 적용했다(P2 선물함 활성 탭 대비 `4.39:1` 수정은 LCP 목표 달성 확인 후 보류).
+  - **F1 (`main.tsx`, `styles/tokens.css`)**: `@fontsource-variable/noto-sans-kr/index.css` 동적 임포트를 제거하고 영문/숫자는 `Figtree Variable`(2개 woff2, 29.3 kB)을 유지하되 한글 본문은 OS 시스템 산세리프(`Apple SD Gothic Neo`, `Malgun Gothic`, `Noto Sans KR`, `system-ui`) 스택을 사용하도록 변경했다.
+  - **R1 (`app/router.tsx`)**: 핵심 진입 화면인 `GiftsRoute`·`GiftDetailRoute`는 정적 임포트로 직렬 Lazy 홉을 제거하고, 무거운 `CreateGiftRoute`(`zod`/RHF)·`ChatRoute`(STOMP)·`NotificationsRoute`만 `React.lazy`로 유지했다.
+  - **C1 (`features/gifts/components/GiftList.tsx`, `index.css`)**: `GiftList` 탭 패널(`.gift-list-panel`)에 `min-height: 220px`를 예약해 비동기 목록 로딩 중 하단 `InstallApp` 배너의 수직 이동을 억제했다.
+- **실측 환경 및 전/후 비교 (Lighthouse 13.9.1, Chrome, `vite preview :4173` + 실제 Gateway `:8080`, 각 화면·기기별 3회 총 18회 중앙값, 채팅방 WebSocket `연결됨` 유지)**:
+
+| 화면 | 환경 | Performance (전 → 후) | LCP (전 → 후, 목표 ≤ 2.5s) | CLS (전 → 후) | CSS KiB (전 → 후) | 전체 KiB (전 → 후) |
+| --- | --- | :---: | :---: | :---: | :---: | :---: |
+| 선물함 | 모바일 | `90 → 99` | `3.622s → 2.016s` (-44.3%) | `0.0491 → 0.0119` | `44.1 → 9.4` | `299.8 → 162.7` |
+| 선물함 | 데스크톱 | `100 → 100` | `0.701s → 0.204s` (-70.9%) | `0.0183 → 0` | `44.1 → 9.4` | `299.8 → 162.8` |
+| 선물 상세 | 모바일 | `94 → 98` | `3.015s → 2.378s` (-21.1%) | `0.0196 → 0` | `44.1 → 9.4` | `276.6 → 163.6` |
+| 선물 상세 | 데스크톱 | `100 → 100` | `0.583s → 0.519s` (-11.0%) | `0.0119 → 0` | `44.1 → 9.4` | `276.6 → 163.5` |
+| 채팅방 | 모바일 | `93 → 98` | `3.164s → 2.413s` (-23.7%) | `0.0195 → 0.0119` | `45.4 → 10.8` | `260.7 → 176.0` |
+| 채팅방 | 데스크톱 | `100 → 100` | `0.615s → 0.569s` (-7.5%) | `0.0119 → 0` | `45.4 → 10.8` | `260.7 → 172.6` |
+
+- **검증 결과**:
+  - `cd frontend; npm test` → **5파일 21통과 0실패**
+  - `cd frontend; npm run build` → 성공 (`dist/assets/index.css` `130.54 kB → 24.06 kB` / gzip `45.35 kB → 9.29 kB`, 폰트 에셋 120여 개 → `Figtree` 2개)
+  - Best Practices 전 화면 100, SEO 전 화면 100, Accessibility 선물 상세 100 · 채팅방 100 · 선물함 97(P2 보류), 채팅방 `:4173` WebSocket `연결됨` 유지(`wsUpgrades=1, wsCloses=0, 403=0`).
+  - **미측정/미검증**: 백엔드 코드 무변경으로 Gradle 빌드 및 k6 미실행(미측정). 실기기 모바일 네트워크 환경 측정 미수행.

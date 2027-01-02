@@ -24,6 +24,6 @@
   --radius: 16px;
   --radius-sm: 10px;
   --font-serif: var(--font-sans);
-  --font-sans: 'Figtree Variable', 'Noto Sans KR Variable', sans-serif;
+  --font-sans: 'Figtree Variable', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 }

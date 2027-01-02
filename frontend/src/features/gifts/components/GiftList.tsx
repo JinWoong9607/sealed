@@ -23,7 +23,7 @@ export function GiftList() {
         </Tabs.List>
         <Button tone="ghost" onClick={() => void refetch()} disabled={isFetching}>새로고침</Button>
       </div>
-      <Tabs.Content value={tab}>
+      <Tabs.Content value={tab} className="gift-list-panel">
         {error && (
           <div role="alert" className="alert alert--error">
             {error}

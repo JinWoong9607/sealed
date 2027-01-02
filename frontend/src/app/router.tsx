@@ -1,10 +1,10 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute, useAuth } from '@/lib/auth';
+import { GiftDetailRoute } from './routes/app/gift-detail';
+import { GiftsRoute } from './routes/app/gifts';
 import { LoginRoute } from './routes/auth/login';
 
-const GiftsRoute = lazy(() => import('./routes/app/gifts').then(m => ({ default: m.GiftsRoute })));
-const GiftDetailRoute = lazy(() => import('./routes/app/gift-detail').then(m => ({ default: m.GiftDetailRoute })));
 const NotificationsRoute = lazy(() => import('./routes/app/notifications').then(m => ({ default: m.NotificationsRoute })));
 const ChatRoute = lazy(() => import('./routes/app/chat').then(m => ({ default: m.ChatRoute })));
 const CreateGiftRoute = lazy(() => import('./routes/app/create-gift').then(m => ({ default: m.CreateGiftRoute })));
