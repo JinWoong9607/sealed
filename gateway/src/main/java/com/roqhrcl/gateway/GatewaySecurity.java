@@ -43,6 +43,7 @@ class GatewaySecurity {
                         .pathMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll()
                         .pathMatchers(HttpMethod.POST, "/api/auth/demo-login").permitAll()
                         .pathMatchers(HttpMethod.GET, "/api/auth/demo-accounts").permitAll()
+                        .pathMatchers(HttpMethod.GET, "/ws/chat").permitAll()
                         .anyExchange().authenticated())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized))
                 .oauth2ResourceServer(oauth -> oauth.authenticationEntryPoint(unauthorized)

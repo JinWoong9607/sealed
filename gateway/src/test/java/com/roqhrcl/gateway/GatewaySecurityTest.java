@@ -11,17 +11,22 @@ import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.*;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import reactor.netty.DisposableServer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewaySecurityTest {
     static HttpServer upstream;
+    static DisposableServer wsUpstream;
     static RSAKey key;
     static volatile boolean unavailable;
     static volatile boolean dropConnection;
@@ -56,16 +61,22 @@ class GatewaySecurityTest {
             exchange.close();
         });
         upstream.start();
+        wsUpstream = reactor.netty.http.server.HttpServer.create()
+                .host("127.0.0.1").port(0)
+                .route(routes -> routes.ws("/ws/chat", (in, out) -> out.sendString(in.receive().asString())))
+                .bindNow();
         String url = "http://127.0.0.1:" + upstream.getAddress().getPort();
         registry.add("auth.jwks-uri", () -> url + "/.well-known/jwks.json");
         registry.add("AUTH_URI", () -> url);
         registry.add("SEALED_URI", () -> url);
+        registry.add("SEALED_WS_URI", () -> "ws://127.0.0.1:" + wsUpstream.port());
         registry.add("NOTIFICATION_URI", () -> url);
     }
 
     @AfterAll
     static void stop() {
         upstream.stop(0);
+        if (wsUpstream != null) wsUpstream.disposeNow();
     }
 
     private String sign(String issuer, String subject, int seconds) throws Exception {
@@ -193,5 +204,59 @@ class GatewaySecurityTest {
                 HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/other"))
                         .POST(HttpRequest.BodyPublishers.noBody()).build(),
                 HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void routesChatRestAndRoomEndpointsWithBearer() throws Exception {
+        String token = sign("sealed-auth", "7", 300);
+        var client = HttpClient.newHttpClient();
+        for (String route : java.util.List.of(
+                "POST /api/gifts/7/chat/room",
+                "POST /api/chat/rooms/10/messages",
+                "GET /api/chat/rooms/10/messages")) {
+            String[] parts = route.split(" ");
+            var unauthorized = client.send(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + port + parts[1]))
+                            .method(parts[0], HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(unauthorized.statusCode()).isEqualTo(401);
+
+            var authorized = client.send(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + port + parts[1]))
+                            .method(parts[0], HttpRequest.BodyPublishers.noBody())
+                            .header("Authorization", "Bearer " + token).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(authorized.statusCode()).isEqualTo(200);
+            assertThat(authorized.body()).isEqualTo(parts[1] + " Bearer " + token);
+        }
+    }
+
+    @Test
+    void routesChatWebSocketUpgradeAndBlocksNonGetOnWsChat() throws Exception {
+        var client = HttpClient.newHttpClient();
+        assertThat(client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/ws/chat"))
+                        .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(401);
+
+        var echoed = new CompletableFuture<String>();
+        WebSocket ws = client.newWebSocketBuilder()
+                .buildAsync(URI.create("ws://localhost:" + port + "/ws/chat"), new WebSocket.Listener() {
+                    private final StringBuilder sb = new StringBuilder();
+                    @Override
+                    public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                        sb.append(data);
+                        if (last) echoed.complete(sb.toString());
+                        webSocket.request(1);
+                        return CompletableFuture.completedFuture(null);
+                    }
+                })
+                .get(5, TimeUnit.SECONDS);
+        try {
+            ws.sendText("CONNECT\naccept-version:1.2\n\n\0", true).get(5, TimeUnit.SECONDS);
+            assertThat(echoed.get(5, TimeUnit.SECONDS)).isEqualTo("CONNECT\naccept-version:1.2\n\n\0");
+        } finally {
+            ws.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(2, TimeUnit.SECONDS);
+        }
     }
 }

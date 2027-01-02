@@ -17,6 +17,14 @@ spring:
               uri: ${SEALED_URI:http://localhost:8081}
               predicates:
                 - Path=/api/sealeds/**
+            - id: sealed-service-chat
+              uri: ${SEALED_URI:http://localhost:8081}
+              predicates:
+                - Path=/api/chat/**,/api/gifts/*/chat/room
+            - id: sealed-service-chat-ws
+              uri: ${SEALED_WS_URI:${SEALED_URI:http://localhost:8081}}
+              predicates:
+                - Path=/ws/chat
             - id: notification-service
               uri: ${NOTIFICATION_URI:http://localhost:8083}
               predicates:
