@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute, useAuth } from '@/lib/auth';
+import { ChatRoute } from './routes/app/chat';
 import { CreateGiftRoute } from './routes/app/create-gift';
 import { GiftDetailRoute } from './routes/app/gift-detail';
 import { GiftsRoute } from './routes/app/gifts';
@@ -33,6 +34,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute>
             <GiftDetailRoute />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/gifts/:giftId/chat"
+        element={
+          <ProtectedRoute>
+            <ChatRoute />
           </ProtectedRoute>
         }
       />
