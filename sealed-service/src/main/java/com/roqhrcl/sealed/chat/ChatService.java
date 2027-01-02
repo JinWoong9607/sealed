@@ -31,7 +31,7 @@ public class ChatService {
         if (!participants.includes(userId)) {
             throw new BusinessException(CHAT_FORBIDDEN);
         }
-        return repo.getOrCreateRoom(giftId);
+        return repo.getOrCreateRoom(giftId, userId);
     }
 
     @Transactional
@@ -60,6 +60,25 @@ public class ChatService {
         ChatMessageResponse saved = repo.insertMessage(roomId, seq, userId, clientMsgId, request.content());
         publisher.publishAfterCommit(saved);
         return new SendResult(saved, true);
+    }
+
+    @Transactional
+    public ChatReadCursorResponse updateReadCursor(long userId, long roomId, UpdateChatReadCursorRequest request) {
+        if (request == null) {
+            throw new BusinessException(INVALID_CHAT_REQUEST);
+        }
+        long requestedSeq = request.requireValid();
+        var access = repo.findRoomAccess(roomId)
+                .orElseThrow(() -> new BusinessException(CHAT_ROOM_NOT_FOUND));
+        if (!access.includes(userId)) {
+            throw new BusinessException(CHAT_FORBIDDEN);
+        }
+        if (requestedSeq > access.lastSeq()) {
+            throw new BusinessException(INVALID_CHAT_REQUEST);
+        }
+        long lastReadSeq = repo.upsertReadCursor(roomId, userId, requestedSeq);
+        long unreadCount = Math.max(0L, access.lastSeq() - lastReadSeq);
+        return new ChatReadCursorResponse(roomId, lastReadSeq, unreadCount);
     }
 
     public ChatMessagesResponse getMessages(long userId, long roomId, Long afterSeq, int limit) {
