@@ -261,6 +261,82 @@ $env:DOCKER_HOST='tcp://127.0.0.1:2375'
     - 최종 `.\gradlew.bat build` 성공(`bootJar` 포함 전체 빌드 통과; `:auth-service:test`·`:notification-service:test`는 `UP-TO-DATE`, `:common-core:test`는 `NO-SOURCE`).
   - **미검증 범위**: 실제 다중 `sealed-service` 컨테이너 간 수동 Redis Pub/Sub 팬아웃 확인, 프론트엔드 UI 연동(범위 제외), k6 채팅 부하/성능 측정, `:auth-service:test`/`:notification-service:test` 강제 재실행(`--rerun`).
 
+### 2027-01-01 M5 채팅 백엔드 k6 부하 테스트 및 정합성 실측 (`perf/m5-chat-k6`)
+
+- **가설·목적**: M5 채팅 백엔드(`5505ece`, 프로덕션 코드·Flyway V1~V16·HikariCP `20` 기본값 무변경)에서 (1) Hot Room 단일 방 집중 쓰기 시 `SELECT ... FOR UPDATE` 행 락 직렬화 병목 지점, (2) Multi Room 50개 방 분산 쓰기의 병렬화 개선 폭, (3) 20% 중복 `clientMsgId` 재전송과 `GET ?afterSeq=` 복구 혼재 시 정합성, (4) Gateway `/ws/chat` STOMP 실시간 push 지연을 실측했다.
+- **스크립트·문서·실행 환경·결과 파일**:
+  - 스크립트·가이드: [docs/m5-chat-bench/README.md](m5-chat-bench/README.md), [hot-room.js](m5-chat-bench/hot-room.js), [multi-room.js](m5-chat-bench/multi-room.js), [idempotency-recovery.js](m5-chat-bench/idempotency-recovery.js), [stomp-latency.js](m5-chat-bench/stomp-latency.js), [verify.sql](m5-chat-bench/verify.sql)
+  - 환경: Windows 11 Pro (Ryzen 7 5700X3D 8C/16T, 31.9 GB RAM), Azul JDK 17.0.16, `k6 v2.4.0`, WSL2 Docker(PostgreSQL 17 `max_connections=200` · Redis 8, 측정 중 시계 고정 후 복원), 단일 인스턴스 `gateway(18080)` + `sealed-service(18081, HikariCP=20)` + `auth-service(18082, demo 프로필)`.
+  - 결과 원본: 로컬 `build/m5chatbench/results.json`.
+- **실측 비교 수치 (워밍업 5 VU × 5s 후 실행)**:
+  - **S1 Hot Room (1개 방, 10 / 50 / 100 VU × 30s)**:
+    - 10 VU: `329.8 TPS` (`p50 32.28 / p95 42.14 / p99 55.67 ms`, 오류율 `0.00%`, 9,903건)
+    - 50 VU: `328.1 TPS` (`p50 100.12 / p95 279.80 / p99 1,428.83 ms`, 오류율 `0.00%`, 9,893건)
+    - 100 VU: `327.4 TPS` (`p50 252.99 / p95 440.60 / p99 1,478.08 ms`, 오류율 `0.00%`, 9,922건)
+  - **S2 Multi Room (50개 방, 10 / 50 / 100 VU × 30s)**:
+    - 10 VU: `1,121.5 TPS` (**3.40배**, `p50 8.27 / p95 12.28 / p99 15.30 ms`, 오류율 `0.00%`, 33,654건)
+    - 50 VU: `1,536.5 TPS` (**4.68배**, `p50 31.77 / p95 44.47 / p99 53.93 ms`, 오류율 `0.00%`, 46,131건)
+    - 100 VU: `1,526.2 TPS` (**4.66배**, `p50 64.59 / p95 109.51 / p99 121.80 ms`, 오류율 `0.00%`, 45,870건)
+  - **S3 멱등성(20% 중복) + `afterSeq` 복구 (10개 방, 50 VU × 30s)**:
+    - 전체 `1,543.0 HTTP TPS` (`fresh 34,243건` p50/p95/p99 `32.89/56.36/76.52 ms`, `dup 8,679건` `22.13/34.78/42.82 ms`, `recover 3,409건` `22.40/34.23/44.70 ms`), 모든 오류율 **`0.00%`**. 사후 10개 방 중간 구간(`floor(maxSeq/2)→maxSeq`) 커서 스캔 **17,125건 누락·역순·중복 0건**.
+  - **S4 STOMP 실시간 Push 지연 (Gateway `/ws/chat`, 구독 10 VU + 발행 4 VU × 20s)**:
+    - STOMP 연결 `10/10`, REST `1,415건` (`p50 6.11 / p95 7.77 / p99 8.82 ms`) → STOMP 수신 **`14,150/14,150건 (100.0%)`**, 종단 간 push 지연 **`p50 6.00 / p95 8.00 / p99 9.00 ms`**, 오류율 `0.00%`.
+- **근거·해석 및 검증 결과**:
+  - 전 시나리오 누적 191,031건 저장 메시지(+8,679건 중복 재전송)에서 `verify.sql` 기준 `rooms_with_seq_gap_or_mismatch = 0`, `dup_room_seq_groups = 0`, `dup_client_msg_id_groups = 0`을 확인했다.
+  - 단일 방은 `FOR UPDATE` 직렬화로 ~328 TPS가 상한이며 50 VU 이상에서 tail latency(`p99` ~1.4s)가 튀나, 방 분산 시 4.68배(1,536 TPS)까지 선형 확장되고 50→100 VU에서 `HikariCP=20`과 단일 호스트 자원에서 포화됐다. 선물 1:1 채팅 도메인 특성상 현행 설계·기본값을 유지한다.
+  - **미측정/미검증**: 다중 `sealed-service` 컨테이너 간 크로스 인스턴스 STOMP 팬아웃, 부하 중 실시간 피크 CPU(`docker stats`는 단계 직후 표본만 수집), 장기 지속 부하.
+
+### 2027-01-02 M5 채팅 실무 방어선 4종 추가 (`feat/m5-chat-hardening`)
+
+- **기준 브랜치 및 범위**: `origin/feat/m5-chat-backend`(`7d5e7f0`)에서 분기. Flyway V1~V16은 무변경 유지하고 `V17__chat_read_cursors.sql`을 추가했으며, `sealed-service` 채팅 경로에 실무 방어선 4종을 반영했다(PR 생성·`main` 병합 미수행, 브랜치 push만 진행).
+- **채택한 방어선 4종과 근거**:
+  1. **Hot Room 락 대기 상한 (`SET LOCAL lock_timeout`)**: 기존 `ChatRepository.lockRoom(roomId)`의 `SELECT ... FOR UPDATE`는 특정 방에 쓰기가 집중될 때 무한 대기로 HikariCP 커넥션을 고갈시킬 수 있다. 락 획득 직전 같은 트랜잭션 안에서 `SET LOCAL lock_timeout = '<ms>ms'`(기본 `chat.db.lock-timeout-ms=2000`, 커밋·롤백 시 자동 복원)을 실행하고, PostgreSQL `55P03` / `PessimisticLockingFailureException`(`CannotAcquireLockException`)을 HTTP `503 CHAT_LOCK_TIMEOUT`으로 변환해 빠르게 실패(fail-fast)·재시도를 유도했다. 1차 락 없는 멱등 조회·락 후 2차 조회·원자적 `last_seq` 증가 구조는 그대로 유지해 타임아웃 롤백 시에도 시퀀스 갭 0건과 기존 멱등 재전송 무대기를 보장한다.
+  2. **유저별 읽음 커서 (`chat_read_cursors`, `last_read_seq`)**: 메시지 행마다 `is_read`를 UPDATE하면 읽음 처리 시 다건 쓰기 증폭과 락 경합이 커진다. 대신 `V17__chat_read_cursors.sql`로 `(room_id, user_id)` 기본 키 테이블을 두고 `PUT /api/chat/rooms/{roomId}/read`(`{ "lastReadSeq": number }`)에서 `INSERT ... ON CONFLICT (room_id, user_id) DO UPDATE SET last_read_seq = GREATEST(chat_read_cursors.last_read_seq, EXCLUDED.last_read_seq)` 1행 갱신으로 단순화해 네트워크 역순·중복 요청에서도 커서 역행을 방지했다. 참여자 검증(미존재 방 404, 비참여자 403)과 범위 검증(`0 <= lastReadSeq <= room.last_seq`, 위반 400)을 강제하고, `PUT /api/chat/rooms/{roomId}/read`와 `ChatRoomResponse`(`POST /api/gifts/{giftId}/chat/room`) 모두 호출 유저 기준 `lastReadSeq`와 `unreadCount`(= `GREATEST(last_seq - last_read_seq, 0)`)를 반환하도록 확장했다. 기존 Gateway `/api/chat/**` 라우트가 `PUT /api/chat/rooms/{roomId}/read`를 그대로 포괄한다.
+  3. **STOMP Heartbeat 및 `allowedOrigins` 기본 화이트리스트**: `ChatWebSocketConfig`의 `chat.ws.allowed-origins` 기본값을 `*`에서 `http://localhost:3000,http://127.0.0.1:3000`으로 좁혀(환경변수 확장 가능) CSWSH 위험을 줄였다. 또한 Spring 관리 빈 `ThreadPoolTaskScheduler`(`chatBrokerTaskScheduler`)를 등록해 종료 생명주기를 관리하고 `setHeartbeatValue(new long[]{10000, 10000})`(설정값 `chat.ws.heartbeat-send-ms`/`heartbeat-receive-ms`로 조정 가능)을 적용해 유휴·단절 연결의 좀비 세션 누적을 방지했다.
+  4. **연결 중 JWT 만료 재검증 + Redis 고정 윈도우 Rate Limit**: `ChatStompInterceptor`에 `Clock` 주입 경로를 두고 `SUBSCRIBE` 시점에 `JwtAuthenticationToken`의 `Jwt.getExpiresAt()`를 현재 시각과 다시 대조해 만료·누락 시 `MessageDeliveryException("Expired JWT")`로 구독을 차단한다. `POST /api/chat/rooms/{roomId}/messages`에는 `ChatRateLimiter`를 컨트롤러 진입 시점(DB 트랜잭션·커넥션 점유 전)에 배치해 키 `chat:rl:{roomId}:{userId}` 기준 원자적 Lua(`INCR` + 첫 증가/무TTL 시 `EXPIRE`)로 제한(`chat.rate-limit.enabled=true`, `max-requests=20`, `window-seconds=10`, 초과 시 HTTP `429 CHAT_RATE_LIMITED`)한다. **Redis 장애 시 fail-open 정책**: 채팅 원본 저장소는 PostgreSQL이므로 Redis 일시 장애 시 `CHAT_RATE_LIMIT_UNAVAILABLE`(roomId·userId·예외명만 경고 로깅, 본문 미로깅)만 남기고 요청을 통과시켜 전체 채팅 쓰기 중단을 피한다.
+- **의도적으로 보류한 항목과 트레이드오프**:
+  - **Redis `INCR` / Snowflake 기반 시퀀스 외부화**: 방당 초당 수천 건이 몰리는 오픈채팅에서는 DB row 락 병목을 없애기 위해 시퀀스 발급을 외부화하지만, Redis 장애 시 시퀀스 유실·재동기화 복잡도와 갭 없는 멱등성(`clientMsgId`) 보장이 크게 어려워진다. 선물 1:1 채팅 특성상 PostgreSQL `FOR UPDATE` + `SET LOCAL lock_timeout`으로 단순성과 갭 0건을 유지하는 편이 유리하다.
+  - **Kafka 기반 실시간 팬아웃**: Kafka는 영속 스트림·재처리에 강하지만, 모든 채팅 서버 인스턴스가 로컬 WebSocket 세션에 브로드캐스트하려면 인스턴스별 고유 `group.id`와 오프셋 정리 부담이 커진다. 영속 저장·복구는 PostgreSQL + `afterSeq`가 이미 담당하므로 경량 Redis Pub/Sub을 유지한다.
+  - **`chat_messages` 월별 파티셔닝**: 수천만~억 건 규모에서 인덱스·VACUUM·보관 주기 삭제에 유리하지만, `(room_id, sender_id, client_msg_id)`·`(room_id, seq)` UNIQUE 제약에 파티션 키(`created_at`)를 포함해야 하고 쿼리 라우팅·파티션 자동 생성 운영 비용이 즉시 늘어난다. 현재 규모에서는 단일 테이블 + 복합 UNIQUE 인덱스를 유지하고, 누적 행 수·인덱스 크기 임계치 도달 시 도입한다.
+- **변경 전 → 후**:
+  - Flyway 마이그레이션: `sealed-service` V16 → V17(`V17__chat_read_cursors.sql` 추가, V1~V16 무변경)
+  - API·설정: `PUT /api/chat/rooms/{roomId}/read` 추가, `ChatRoomResponse`에 `lastReadSeq`·`unreadCount` 필드 추가, `SealedErrorCode` 2건(`CHAT_LOCK_TIMEOUT` 503, `CHAT_RATE_LIMITED` 429) 추가, `chat.ws.allowed-origins` 기본값 `*` → `http://localhost:3000,http://127.0.0.1:3000`
+  - 테스트 수: `sealed-service` 95 → 102건(+7: `ChatHardeningTest` 3, `ChatWebSocketTest` +2, `ChatHardeningUnitTest` 2), 전체 모듈 합계 134건(`auth-service` 10, `gateway` 11, `notification-service` 11, `sealed-service` 102)
+  - 성능 지표: 기능 방어선 추가 단계이며 기본값(`lock-timeout-ms=2000`, `rate-limit=20/10s`, `heartbeat=10000ms`)은 운영 안전 기본값으로 k6 부하 재측정은 미실행(미측정).
+- **TDD 검증 (Red → Green → 리팩토링 → 전체 빌드)**:
+  - **Red**: `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :sealed-service:test --tests "*ChatHardeningTest" --tests "*ChatWebSocketTest.enforcesAllowedOriginsWhitelistAndNegotiatesStompHeartbeat" --tests "*ChatWebSocketTest.rejectsSubscribeWhenJwtExpiresAfterConnect" --rerun` 실행(최초 WSL2 유휴 종료에 따른 `DockerClientProviderStrategy` 환경 오류는 제외) → **5건 실행, 5실패**:
+    - `hotRoomLockTimeoutReturns503WithoutBurningSequence`: 락 대기 후 201 반환(503 미변환)
+    - `readCursorUsesGreatestPreventsRegressionCalculatesUnreadAndValidatesBounds`: `ChatRoomResponse`의 `lastReadSeq` 부재 및 읽음 커서 API 미구현
+    - `rateLimitReturns429OnExceedAndIsolatesUserRoomAndWindow`: 4번째 요청 201 반환(429 미적용)
+    - `enforcesAllowedOriginsWhitelistAndNegotiatesStompHeartbeat`: 비허용 Origin(`http://evil.example.com`) 핸드셰이크 미차단
+    - `rejectsSubscribeWhenJwtExpiresAfterConnect`: 만료 JWT의 `SUBSCRIBE` 미차단
+  - **Green**: V17 마이그레이션, `ChatRepository.lockRoom` `SET LOCAL lock_timeout`·`55P03` 변환, `chat_read_cursors` UPSERT(`GREATEST`)·API·`ChatRoomResponse` 확장, `ChatWebSocketConfig` 화이트리스트·`chatBrokerTaskScheduler`·Heartbeat, `ChatStompInterceptor` `SUBSCRIBE` 만료 재검증(`Clock` 주입), `ChatRateLimiter` Lua 카운터·fail-open 구현 후 `$env:DOCKER_HOST='tcp://127.0.0.1:2375'; .\gradlew.bat :sealed-service:test --tests "*ChatHardeningTest" --tests "*ChatWebSocketTest" --tests "*ChatApiTest" --rerun` → **12통과 0실패**.
+  - **리팩토링 및 전체 빌드 검증**: `ChatHardeningUnitTest`(주입 `Clock` 경계값 검증·Rate Limit 비활성화 및 Redis 장애 fail-open 로그 검증 2건)와 락 보유 중 1차 멱등 조회 무대기 검증을 보강해 채팅 테스트 14/14 통과 확인. 전체 `:sealed-service:test` 1차 실행에서 WSL2 시계 오차(35초)로 기존 시계 의존 테스트 8건(`GiftApiTest` 1, `ObservabilityTest` 1, `RelayRecoveryTest` 6) 환경 오류 발생 → WSL2 시계를 호스트 UTC와 동기화(검증 후 `systemd-timesyncd` 복원)한 뒤 `sealed-be` 워크트리에서 `.\gradlew.bat :sealed-service:test` 및 `.\gradlew.bat build` 순차 실행 → **`auth-service` 10, `gateway` 11, `notification-service` 11, `sealed-service` 102, 합계 134통과 0실패·오류·생략**(`common-core:test`는 `NO-SOURCE`), `bootJar` 포함 전체 빌드 통과.
+  - **미검증 범위**: 실제 다중 인스턴스/운영 부하에서의 k6 락 타임아웃·Rate Limit 한계치 튜닝 측정.
+- **후속 보완 (Vite 5173 기본 Origin 및 `55P03`/`40P01` 로그 분리)**:
+  - **선택과 근거**: `frontend/vite.config.ts`가 로컬 개발 포트 `5173`을 사용하므로 `ChatWebSocketConfig` 기본 `chat.ws.allowed-origins`를 `http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173`으로 확장해 로컬 웹 연동 시 별도 환경변수 없이 동작하게 했다(운영 환경은 `CHAT_WS_ALLOWED_ORIGINS`로 덮어씀). 또한 `ChatRepository.lockRoom`에서 `PessimisticLockingFailureException`을 HTTP `503 CHAT_LOCK_TIMEOUT`으로 일관 응답하되, PostgreSQL SQLState 기준으로 `CHAT_LOCK_TIMEOUT`(`55P03`)과 `CHAT_LOCK_DEADLOCK`(`40P01`) 경고 로그를 `roomId`·`sqlState`·예외 클래스명만으로 분리 기록해 운영 디버깅성과 본문 미로깅 원칙을 함께 지켰다.
+  - **TDD 검증 (Red → Green → 리팩토링)**:
+    - **Red**: `.\gradlew.bat :sealed-service:test --tests "*ChatWebSocketTest.enforcesAllowedOriginsWhitelistAndNegotiatesStompHeartbeat" --tests "*ChatHardeningUnitTest.lockRoomDistinguishesLockTimeoutAndDeadlockLogsWhileReturning503" --rerun` → 2건 실행, 2실패(`http://localhost:5173` `WebSocketHandshakeException`, `CHAT_LOCK_TIMEOUT`/`CHAT_LOCK_DEADLOCK` 로그 미출력).
+    - **Green & 리팩토링**: 기본 Origin 확장 및 `55P03`/`40P01` 로그 분리(Spring 7 deprecated `DeadlockLoserDataAccessException` 제거) 후 `:sealed-service:test` 103통과(기존 102 → 103) 및 `.\gradlew.bat build` 전체 135통과(`auth-service` 10, `gateway` 11, `notification-service` 11, `sealed-service` 103, 실패·오류·생략 0; `common-core:test` `NO-SOURCE`). 성능 미변경으로 k6 미측정.
+- **BE/FE 분리 운영 정비 (Gateway HTTP CORS 화이트리스트 · 환경변수 예제 · 운영 가이드)**:
+  - **선택과 근거**: 모노레포를 유지한 채 `sealed-be`(BE) / `sealed-fe`(FE) 워크트리와 실행·배포를 분리하기로 결정했다(`sealed-fe`의 미커밋 작업은 보존). 기존 `GatewaySecurity`는 HTTP CORS 설정이 없어 별도 출처 FE(`VITE_API_BASE_URL` 직접 호출 또는 Vercel 등 분리 호스팅)에서 `Authorization`·`Idempotency-Key`·`Admission-Token`·`X-Request-Id` 헤더를 보낼 때 브라우저 프리플라이트(`OPTIONS`)가 `401`로 차단됐다. `GatewaySecurity`에 WebFlux `CorsConfigurationSource`(`gateway.cors.allowed-origins`, 환경변수 `GATEWAY_CORS_ALLOWED_ORIGINS`, 로컬 기본값 `3000` + Vite `5173`, `allowCredentials=false`, 노출 헤더 `X-Request-Id`)를 추가해 허용 Origin 프리플라이트(`200`)와 실제 요청만 통과시키고 비허용 Origin은 `403`, `Origin` 없는 비-CORS `OPTIONS`는 `401`을 유지하도록 했다. `.env.example`에 CORS/WS Origin·업스트림 URI 예제를 추가하고 `docs/be-fe-operations.md`에 로컬 분리 실행·배포 환경변수 계약을 정리했다.
+  - **TDD 검증 (Red → Green)**:
+    - **Red**: `.\gradlew.bat :gateway:test --tests "*GatewaySecurityTest.handlesCorsPreflight*" --rerun` → 1건 실행, 1실패(`OPTIONS /api/chat/rooms/10/read` 401 반환).
+    - **Green**: `GatewaySecurity`에 WebFlux CORS 화이트리스트 추가 및 `routesChatRestAndRoomEndpointsWithBearer`에 `PUT /api/chat/rooms/10/read` 검증 포함 후 `.\gradlew.bat :gateway:test --rerun` → **12통과 0실패·오류·생략**(기존 11 → 12). `:gateway` 및 문서만 변경해 타 모듈 재실행·k6는 미수행(미측정).
+
+### 2027-01-02 README M4 튜닝 코드(A1·A2·B1·C1) 설명 보강 (`main`)
+
+- **선택과 근거**: 루트 `README.md`의 `성능 실측 및 M4 튜닝 결과 (k6)` 표가 사전 정의 없이 `A1`·`A2`·`B1`·`C1` 코드를 사용해 문맥 없이 의미를 파악하기 어려웠다. `docs/m4-bench/README.md`의 실제 실험 정의를 기준으로 `A1`(HikariCP 풀 `10 → 20`), `A2`(Redis `owners` 해시 + 단일 Lua `poll`로 대기 폴링 DB 조회 제거), `B1`(`RefundWorker` 주기 `5000ms → 1000ms`), `C1`(`capacity=50` / `80 VU` 429 스파이크 검증) 요약 표를 비교표 직전에 추가했다.
+- **변경 전 → 후**: `README.md` M4 튜닝 항목 정의 표 `0 → 1개`(4항목). 문서만 변경해 코드·테스트·k6 성능 측정은 미실행(미측정). `git diff --check` 통과.
+
+### 2027-01-02 Vite Preview(`:4173`) 기본 Origin 추가 및 채팅 WebSocket `403` 재연결 원인 해소 (`fix/local-preview-origin`)
+
+- **원인과 선택 근거**: `vite preview` 기본 포트(`:4173`)와 별도 프리뷰 프록시 포트(`:4193`)에서 프로덕션 빌드 Lighthouse 실측 중 (1) `:4173`의 브라우저 `POST` 요청이 `403`으로 거절됐고, (2) `:4193`에서 `/ws/chat` WebSocket 업그레이드 `101` 직후 STOMP 재연결이 반복됐다. 라이브 Gateway 로그 확인 결과 Spring Cloud Gateway가 클라이언트 측 `101`을 먼저 수락한 뒤 업스트림 `sealed-service(:8081)`로 `Origin: http://localhost:4193`을 전달했고, `ChatWebSocketConfig` 기본 화이트리스트(`:3000`, `:5173`)에 없는 Origin이라 업스트림이 `403`(`WebSocketClientHandshakeException: Invalid handshake response getStatus: 403`)으로 거절하며 소켓이 즉시 닫힌 것이 원인이었다(STOMP 프로토콜 자체는 정상). 로컬 프로덕션 프리뷰(`npm run preview`)가 별도 환경변수 없이 동작하도록 `GatewaySecurity`와 `ChatWebSocketConfig` 기본 화이트리스트에 `http://localhost:4173,http://127.0.0.1:4173`을 추가하고 `.env.example`·`docs/be-fe-operations.md`를 동기화했다(운영 환경은 `GATEWAY_CORS_ALLOWED_ORIGINS`·`CHAT_WS_ALLOWED_ORIGINS`로 덮어씀).
+- **변경 전 → 후**: `gateway.cors.allowed-origins` 및 `chat.ws.allowed-origins` 기본값 4개(`:3000`, `:5173`) → 6개(`:3000`, `:5173`, `:4173`). `:4173` 로컬 실연동에서 POST 로그인 `403 → 200`, 채팅 WebSocket `101→403 재연결 반복 → 연결됨 4초 유지(wsUpgrades=1, wsCloses=0, 403=0)`.
+- **TDD 검증 (Red → Green)**:
+  - **Red**: `.\gradlew.bat :gateway:test --tests "*GatewaySecurityTest.handlesCorsPreflight*" :sealed-service:test --tests "*ChatWebSocketTest.enforcesAllowedOriginsWhitelistAndNegotiatesStompHeartbeat" --continue --rerun` → **2건 실행, 2실패**(`http://localhost:4173` CORS 프리플라이트 `403`, WebSocket 핸드셰이크 `WebSocketHandshakeException`).
+  - **Green**: 기본값에 `:4173` 추가 후 `.\gradlew.bat :gateway:test :sealed-service:test --tests "*ChatWebSocketTest" --rerun` → **`gateway` 12통과, `ChatWebSocketTest` 5통과, 실패·오류·생략 0건**, `:gateway:bootJar`·`:sealed-service:bootJar` 빌드 및 `:4173` 실연동 확인. 전체 `./gradlew build`와 k6는 범위 외 미실행(미측정).
+
 ### 2027-01-02 프론트엔드 인증 화면 Lighthouse 모바일 LCP·CLS 최적화 (`perf/frontend-lighthouse`)
 
 - **가설·선택 근거**: 기준 커밋 `38b9eae`의 인증 화면 18회 실측에서 데스크톱은 전 화면 100점이었으나, 모바일 LCP가 `선물함 3.622s`, `선물 상세 3.015s`, `채팅방 3.164s`로 목표(`≤ 2.5s`)를 초과했고 선물함 CLS가 `0.0491`(설치 안내 배너 밀림 `+0.029`)이었다. 정적 부제가 LCP인 `선물 상세`까지 `3.015s`가 걸린 원인이 `main.tsx`의 최상위 `@fontsource-variable/noto-sans-kr` 동적 로드(`44 KiB` CSS + ~`100 KiB` 한글 woff2 대역폭 경합 및 폰트 완료 시 LCP 재계산)와 핵심 경로의 Lazy 청크 직렬 홉임을 확인해 사용자 승인 후 `F1 + R1 + C1`을 적용했다(P2 선물함 활성 탭 대비 `4.39:1` 수정은 LCP 목표 달성 확인 후 보류).

@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -39,6 +40,7 @@ import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.simp.user.SimpUserRegistry;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
@@ -66,6 +68,7 @@ class ChatWebSocketTest {
     static RSAKey key;
 
     @LocalServerPort int port;
+    @Autowired ApplicationContext context;
     @Autowired GiftService gifts;
     @Autowired JdbcTemplate db;
     @Autowired RedisConnectionFactory redisConnectionFactory;
@@ -196,6 +199,53 @@ class ChatWebSocketTest {
     }
 
     @Test
+    void enforcesAllowedOriginsWhitelistAndNegotiatesStompHeartbeat() throws Exception {
+        // Non-whitelisted origin must be rejected at WebSocket handshake
+        assertThatThrownBy(() -> HttpClient.newHttpClient().newWebSocketBuilder()
+                .header("Origin", "http://evil.example.com")
+                .buildAsync(URI.create("ws://localhost:" + port + "/ws/chat"), new WebSocket.Listener() {})
+                .get(5, TimeUnit.SECONDS))
+                .isInstanceOf(Exception.class);
+
+        // Whitelisted default origins (3000 + Vite dev 5173 + Vite preview 4173) succeed and negotiate STOMP heartbeat
+        for (String origin : java.util.List.of(
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "http://localhost:4173",
+                "http://127.0.0.1:4173")) {
+            try (var client = StompClient.open(port, origin)) {
+                String connected = client.connectWithHeartbeat(tokenFor(7), "10000,10000");
+                assertThat(connected).contains("heart-beat:10000,10000");
+            }
+        }
+
+        assertThat(context.getBeansOfType(ThreadPoolTaskScheduler.class))
+                .containsKey("chatBrokerTaskScheduler");
+    }
+
+    @Test
+    void rejectsSubscribeWhenJwtExpiresAfterConnect() throws Exception {
+        long roomId = openRoom(7);
+        // Use 2s TTL so JWT whole-second exp truncation always leaves >1s headroom for CONNECT on CI runners.
+        Instant expiresAt = Instant.now().plusSeconds(2);
+        String shortLived = sign("sealed-auth", "7", 2);
+
+        try (var client = StompClient.open(port)) {
+            client.connect(shortLived);
+
+            // Wait until wall clock is strictly past the JWT's expiration timestamp
+            await().atMost(5, TimeUnit.SECONDS).until(() -> Instant.now().isAfter(expiresAt));
+
+            client.send("SUBSCRIBE\nid:sub-expired\ndestination:/topic/chat/rooms/" + roomId + "\n\n\0");
+            assertThat(client.expectRejected()).isTrue();
+            assertThat(userRegistry.findSubscriptions(
+                    sub -> ("/topic/chat/rooms/" + roomId).equals(sub.getDestination()))).isEmpty();
+        }
+    }
+
+    @Test
     void broadcastsCommittedMessageViaRedisPubSubToMultipleSessionsAndSkipsRollbackAndDuplicate() throws Exception {
         long roomId = openRoom(7);
 
@@ -282,9 +332,17 @@ class ChatWebSocketTest {
         }
 
         static StompClient open(int port) throws Exception {
+            return open(port, null);
+        }
+
+        static StompClient open(int port, String origin) throws Exception {
             var holder = new StompClient[1];
             var ready = new CompletableFuture<Void>();
-            WebSocket ws = HttpClient.newHttpClient().newWebSocketBuilder()
+            var builder = HttpClient.newHttpClient().newWebSocketBuilder();
+            if (origin != null) {
+                builder.header("Origin", origin);
+            }
+            WebSocket ws = builder
                     .buildAsync(URI.create("ws://localhost:" + port + "/ws/chat"), new WebSocket.Listener() {
                         @Override
                         public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
@@ -332,6 +390,14 @@ class ChatWebSocketTest {
             send("CONNECT\naccept-version:1.2\nhost:localhost\nAuthorization:Bearer " + jwt + "\n\n\0");
             String frame = frames.poll(5, TimeUnit.SECONDS);
             assertThat(frame).as("Expected STOMP CONNECTED frame").isNotNull().startsWith("CONNECTED");
+        }
+
+        String connectWithHeartbeat(String jwt, String heartBeat) throws Exception {
+            send("CONNECT\naccept-version:1.2\nhost:localhost\nheart-beat:" + heartBeat
+                    + "\nAuthorization:Bearer " + jwt + "\n\n\0");
+            String frame = frames.poll(5, TimeUnit.SECONDS);
+            assertThat(frame).as("Expected STOMP CONNECTED frame").isNotNull().startsWith("CONNECTED");
+            return frame;
         }
 
         void subscribe(String subId, String destination) throws Exception {

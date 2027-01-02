@@ -213,7 +213,8 @@ class GatewaySecurityTest {
         for (String route : java.util.List.of(
                 "POST /api/gifts/7/chat/room",
                 "POST /api/chat/rooms/10/messages",
-                "GET /api/chat/rooms/10/messages")) {
+                "GET /api/chat/rooms/10/messages",
+                "PUT /api/chat/rooms/10/read")) {
             String[] parts = route.split(" ");
             var unauthorized = client.send(
                     HttpRequest.newBuilder(URI.create("http://localhost:" + port + parts[1]))
@@ -258,5 +259,76 @@ class GatewaySecurityTest {
         } finally {
             ws.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(2, TimeUnit.SECONDS);
         }
+    }
+
+    @Test
+    void handlesCorsPreflightAndActualRequestsForWhitelistedOriginsAndRejectsUnknownOrigins() throws Exception {
+        var client = HttpClient.newHttpClient();
+        String token = sign("sealed-auth", "7", 300);
+
+        // Allowed Vite dev (:5173) and preview (:4173) origins preflight (no Authorization header) -> 200
+        for (String origin : java.util.List.of("http://localhost:5173", "http://localhost:4173")) {
+            var allowedPreflight = client.send(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/chat/rooms/10/read"))
+                            .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+                            .header("Origin", origin)
+                            .header("Access-Control-Request-Method", "PUT")
+                            .header("Access-Control-Request-Headers",
+                                    "Authorization, Content-Type, Idempotency-Key, Admission-Token, X-Request-Id")
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(allowedPreflight.statusCode()).isEqualTo(200);
+            assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Origin"))
+                    .contains(origin);
+            assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Methods").orElse(""))
+                    .contains("PUT");
+            assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Headers").orElse("").toLowerCase())
+                    .contains("authorization", "content-type", "idempotency-key", "admission-token", "x-request-id");
+            assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Credentials")).isEmpty();
+        }
+
+        // Allowed origin actual authenticated request exposes X-Request-Id
+        var allowedActual = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/sealeds"))
+                        .header("Origin", "http://localhost:5173")
+                        .header("Authorization", "Bearer " + token)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(allowedActual.statusCode()).isEqualTo(200);
+        assertThat(allowedActual.headers().firstValue("Access-Control-Allow-Origin"))
+                .contains("http://localhost:5173");
+        assertThat(allowedActual.headers().firstValue("Access-Control-Expose-Headers").orElse("").toLowerCase())
+                .contains("x-request-id");
+
+        // Disallowed origin preflight -> 403 and no Allow-Origin header
+        var blockedPreflight = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/chat/rooms/10/read"))
+                        .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+                        .header("Origin", "http://evil.example.com")
+                        .header("Access-Control-Request-Method", "PUT")
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(blockedPreflight.statusCode()).isEqualTo(403);
+        assertThat(blockedPreflight.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
+
+        // Disallowed origin actual request -> 403 and no Allow-Origin header
+        var blockedActual = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/sealeds"))
+                        .header("Origin", "http://evil.example.com")
+                        .header("Authorization", "Bearer " + token)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(blockedActual.statusCode()).isEqualTo(403);
+        assertThat(blockedActual.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
+
+        // Non-CORS OPTIONS without Origin or Bearer remains protected (401)
+        var nonCorsOptions = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/sealeds"))
+                        .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(nonCorsOptions.statusCode()).isEqualTo(401);
     }
 }
