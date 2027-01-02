@@ -207,12 +207,14 @@ class ChatWebSocketTest {
                 .get(5, TimeUnit.SECONDS))
                 .isInstanceOf(Exception.class);
 
-        // Whitelisted default origins (3000 + Vite 5173) succeed and negotiate STOMP heartbeat (10000,10000)
+        // Whitelisted default origins (3000 + Vite dev 5173 + Vite preview 4173) succeed and negotiate STOMP heartbeat
         for (String origin : java.util.List.of(
                 "http://localhost:3000",
                 "http://127.0.0.1:3000",
                 "http://localhost:5173",
-                "http://127.0.0.1:5173")) {
+                "http://127.0.0.1:5173",
+                "http://localhost:4173",
+                "http://127.0.0.1:4173")) {
             try (var client = StompClient.open(port, origin)) {
                 String connected = client.connectWithHeartbeat(tokenFor(7), "10000,10000");
                 assertThat(connected).contains("heart-beat:10000,10000");
@@ -226,13 +228,15 @@ class ChatWebSocketTest {
     @Test
     void rejectsSubscribeWhenJwtExpiresAfterConnect() throws Exception {
         long roomId = openRoom(7);
-        String shortLived = sign("sealed-auth", "7", 1);
+        // Use 2s TTL so JWT whole-second exp truncation always leaves >1s headroom for CONNECT on CI runners.
+        Instant expiresAt = Instant.now().plusSeconds(2);
+        String shortLived = sign("sealed-auth", "7", 2);
 
         try (var client = StompClient.open(port)) {
             client.connect(shortLived);
 
-            // Wait until the JWT is strictly past its expiration timestamp
-            Thread.sleep(1500);
+            // Wait until wall clock is strictly past the JWT's expiration timestamp
+            await().atMost(5, TimeUnit.SECONDS).until(() -> Instant.now().isAfter(expiresAt));
 
             client.send("SUBSCRIBE\nid:sub-expired\ndestination:/topic/chat/rooms/" + roomId + "\n\n\0");
             assertThat(client.expectRejected()).isTrue();

@@ -266,24 +266,26 @@ class GatewaySecurityTest {
         var client = HttpClient.newHttpClient();
         String token = sign("sealed-auth", "7", 300);
 
-        // Allowed Vite origin preflight (no Authorization header) -> 200 with required methods/headers
-        var allowedPreflight = client.send(
-                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/chat/rooms/10/read"))
-                        .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
-                        .header("Origin", "http://localhost:5173")
-                        .header("Access-Control-Request-Method", "PUT")
-                        .header("Access-Control-Request-Headers",
-                                "Authorization, Content-Type, Idempotency-Key, Admission-Token, X-Request-Id")
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
-        assertThat(allowedPreflight.statusCode()).isEqualTo(200);
-        assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Origin"))
-                .contains("http://localhost:5173");
-        assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Methods").orElse(""))
-                .contains("PUT");
-        assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Headers").orElse("").toLowerCase())
-                .contains("authorization", "content-type", "idempotency-key", "admission-token", "x-request-id");
-        assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Credentials")).isEmpty();
+        // Allowed Vite dev (:5173) and preview (:4173) origins preflight (no Authorization header) -> 200
+        for (String origin : java.util.List.of("http://localhost:5173", "http://localhost:4173")) {
+            var allowedPreflight = client.send(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/chat/rooms/10/read"))
+                            .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+                            .header("Origin", origin)
+                            .header("Access-Control-Request-Method", "PUT")
+                            .header("Access-Control-Request-Headers",
+                                    "Authorization, Content-Type, Idempotency-Key, Admission-Token, X-Request-Id")
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(allowedPreflight.statusCode()).isEqualTo(200);
+            assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Origin"))
+                    .contains(origin);
+            assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Methods").orElse(""))
+                    .contains("PUT");
+            assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Headers").orElse("").toLowerCase())
+                    .contains("authorization", "content-type", "idempotency-key", "admission-token", "x-request-id");
+            assertThat(allowedPreflight.headers().firstValue("Access-Control-Allow-Credentials")).isEmpty();
+        }
 
         // Allowed origin actual authenticated request exposes X-Request-Id
         var allowedActual = client.send(
