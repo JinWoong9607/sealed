@@ -821,6 +821,12 @@ body {
 
 /* Mobile-first responsive experience (<= 680px) */
 @media (max-width: 680px) {
+  .app-header {
+    backdrop-filter: none;
+    background: var(--surface);
+    padding-top: env(safe-area-inset-top);
+  }
+
   .app-header__inner {
     padding: 10px 16px;
     gap: 10px;
@@ -848,7 +854,7 @@ body {
   .session-controls .btn--ghost {
     padding: 6px 10px;
     font-size: 0.8rem;
-    min-height: 34px;
+    min-height: 44px;
   }
 
   /* Transform primary nav into a thumb-friendly fixed bottom tab bar */
@@ -1012,4 +1018,44 @@ body {
 .gift-link { overflow-wrap: anywhere; }
 @media (max-width: 420px) {
   .tabs .tab, .tabs + button { padding-inline: 7px; font-size: .8rem; }
+}
+
+.login-stack { width: min(100%, 480px); }
+.login-stack .auth-card { width: 100%; max-width: none; }
+.install-app { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 20px; }
+.install-app img, .offline-page img { border-radius: 24%; }
+.install-app p { font-size: .875rem; color: var(--muted); }
+.offline-page { display: grid; min-height: 100dvh; justify-items: center; align-content: center; padding: 24px; text-align: center; }
+.offline-page h1 { margin-top: 24px; }
+.offline-page p { color: var(--muted); margin: 8px 0 24px; }
+.network-note {
+  position: fixed;
+  z-index: 50;
+  top: calc(6px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: white;
+  padding: 7px 16px;
+  font-size: 13px;
+  border-radius: 24px;
+  width: max-content;
+  max-width: 92%;
+  pointer-events: none;
+}
+@media (max-width: 420px) {
+  .session-badge { display: none; }
+  .app-main .page-header { gap: 8px; }
+}
+@media (min-width: 960px) {
+  .app-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: start; }
+  .app-header { height: 100dvh; border-right: 1px solid var(--border); border-bottom: none; }
+  .app-header__inner { height: 100%; flex-direction: column; align-items: stretch; padding: 32px 18px; flex-wrap: nowrap; }
+  .nav-links, .session-controls { flex-direction: column; align-items: stretch; margin: 0; }
+  .session-controls { margin-top: auto; }
+  .session-badge { overflow-wrap: anywhere; }
+  .nav-links { background: none; padding: 0; border: none; gap: 8px; }
+  .nav-link { padding: 14px; gap: 12px; border-radius: 12px; }
+  .nav-link--active { background: var(--primary-soft); box-shadow: none; }
+  .app-main { min-width: 0; padding-inline: clamp(24px, 4vw, 60px); }
 }

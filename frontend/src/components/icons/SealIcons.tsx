@@ -12,9 +12,9 @@ export function WaxSealIcon({ size = 28 }: { size?: number }) {
       />
       <defs>
         <radialGradient id="waxGrad" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(13 11) rotate(52) scale(24)">
-          <stop stopColor="#C13B3B" />
-          <stop offset="0.65" stopColor="#8F2222" />
-          <stop offset="1" stopColor="#691616" />
+          <stop stopColor="#887AEE" />
+          <stop offset="0.65" stopColor="#6D5FD1" />
+          <stop offset="1" stopColor="#4935B3" />
         </radialGradient>
       </defs>
     </svg>
@@ -26,7 +26,7 @@ export function LockEnvelopeIcon({ size = 36 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
       <rect x="4" y="10" width="32" height="22" rx="4" fill="#FFFDF9" stroke="#C9BFA9" strokeWidth="1.6" />
       <path d="M5.5 12L20 22.5L34.5 12" stroke="#C9BFA9" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="20" cy="22" r="6.5" fill="#9B2C2C" />
+      <circle cx="20" cy="22" r="6.5" fill="#6D5FD1" />
       <rect x="17.5" y="21.4" width="5" height="3.8" rx="1" fill="#FFF8F0" />
       <path d="M18.4 21.4V20.2C18.4 19.3 19.1 18.6 20 18.6C20.9 18.6 21.6 19.3 21.6 20.2V21.4" stroke="#FFF8F0" strokeWidth="1.2" />
     </svg>

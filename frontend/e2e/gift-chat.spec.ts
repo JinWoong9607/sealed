@@ -34,6 +34,14 @@ test('sign in, open a received gift and chat without page overflow', async ({ pa
   });
   await page.goto('/');
   await page.getByRole('button', { name: /수신자 데모/ }).click();
+  const nav = page.getByRole('navigation');
+  if (page.viewportSize()!.width < 680) {
+    const box = (await nav.boundingBox())!;
+    expect(box.y + box.height).toBeCloseTo(page.viewportSize()!.height, 0);
+  } else {
+    const box = (await nav.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(220);
+  }
   await page.getByRole('tab', { name: '받은 선물' }).click();
   await page.getByText(gift.title).click();
   await page.getByRole('link', { name: '선물 채팅' }).click();

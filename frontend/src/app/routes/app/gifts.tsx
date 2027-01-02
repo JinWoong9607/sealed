@@ -1,3 +1,4 @@
+import { InstallApp } from '@/app/components/InstallApp';
 import { Link } from 'react-router-dom';
 import { AuthedLayout } from '@/app/components/AuthedLayout';
 import { GiftList } from '@/features/gifts';
@@ -15,6 +16,7 @@ export function GiftsRoute() {
         </Link>
       </div>
       <GiftList />
+      <InstallApp />
     </AuthedLayout>
   );
 }
