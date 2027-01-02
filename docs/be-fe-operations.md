@@ -60,8 +60,8 @@ FE를 별도 도메인(예: `https://app.example.com`)에 호스팅하고 BE Gat
 | 대상 | 환경변수 | 로컬 기본값 | 분리 배포 예시 |
 | --- | --- | --- | --- |
 | **FE (Vite 빌드 시점)** | `VITE_API_BASE_URL` | `""` (동일 출처/프록시) | `https://api.example.com` |
-| **BE `gateway`** | `GATEWAY_CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173` | `https://app.example.com` |
-| **BE `sealed-service`** | `CHAT_WS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173` | `https://app.example.com` |
+| **BE `gateway`** | `GATEWAY_CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173` | `https://app.example.com` |
+| **BE `sealed-service`** | `CHAT_WS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173` | `https://app.example.com` |
 | **BE `gateway`** | `AUTH_URI` / `SEALED_URI` / `SEALED_WS_URI` / `NOTIFICATION_URI` / `JWKS_URI` | `http://localhost:8082` 등 | 내부 서비스 주소 |
 
 ### Gateway HTTP CORS 정책 (`GatewaySecurity`)
