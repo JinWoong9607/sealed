@@ -207,8 +207,12 @@ class ChatWebSocketTest {
                 .get(5, TimeUnit.SECONDS))
                 .isInstanceOf(Exception.class);
 
-        // Whitelisted default origins succeed and negotiate STOMP heartbeat (10000,10000)
-        for (String origin : java.util.List.of("http://localhost:3000", "http://127.0.0.1:3000")) {
+        // Whitelisted default origins (3000 + Vite 5173) succeed and negotiate STOMP heartbeat (10000,10000)
+        for (String origin : java.util.List.of(
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "http://localhost:5173",
+                "http://127.0.0.1:5173")) {
             try (var client = StompClient.open(port, origin)) {
                 String connected = client.connectWithHeartbeat(tokenFor(7), "10000,10000");
                 assertThat(connected).contains("heart-beat:10000,10000");

@@ -23,7 +23,7 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     ChatWebSocketConfig(
             ChatHandshakeInterceptor handshakeInterceptor,
             ChatStompInterceptor stompInterceptor,
-            @Value("${chat.ws.allowed-origins:http://localhost:3000,http://127.0.0.1:3000}") String[] allowedOrigins,
+            @Value("${chat.ws.allowed-origins:http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173}") String[] allowedOrigins,
             @Value("${chat.ws.heartbeat-send-ms:10000}") long heartbeatSendMs,
             @Value("${chat.ws.heartbeat-receive-ms:10000}") long heartbeatReceiveMs
     ) {

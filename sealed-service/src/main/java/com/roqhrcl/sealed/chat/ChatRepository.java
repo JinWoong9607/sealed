@@ -4,6 +4,8 @@ import com.roqhrcl.common.error.BusinessException;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -15,7 +17,9 @@ import static com.roqhrcl.sealed.error.SealedErrorCode.CHAT_LOCK_TIMEOUT;
 
 @Repository
 class ChatRepository {
+    private static final Logger log = LoggerFactory.getLogger(ChatRepository.class);
     private static final String PG_LOCK_NOT_AVAILABLE = "55P03";
+    private static final String PG_DEADLOCK_DETECTED = "40P01";
 
     private static final RowMapper<ChatRoomResponse> ROOM_MAPPER = (rs, n) -> new ChatRoomResponse(
             rs.getLong("id"),
@@ -127,7 +131,13 @@ class ChatRepository {
         try {
             return !db.queryForList("SELECT id FROM chat_rooms WHERE id = ? FOR UPDATE", Long.class, roomId).isEmpty();
         } catch (DataAccessException error) {
-            if (isLockTimeout(error)) {
+            String sqlState = extractSqlState(error);
+            if (error instanceof PessimisticLockingFailureException || PG_LOCK_NOT_AVAILABLE.equals(sqlState)) {
+                boolean deadlock = PG_DEADLOCK_DETECTED.equals(sqlState);
+                // Log only safe metadata (never exception detail or chat content) to distinguish 55P03 vs 40P01.
+                log.warn("{} roomId={} sqlState={} exception={}",
+                        deadlock ? "CHAT_LOCK_DEADLOCK" : "CHAT_LOCK_TIMEOUT",
+                        roomId, sqlState, error.getClass().getSimpleName());
                 throw new BusinessException(CHAT_LOCK_TIMEOUT);
             }
             throw error;
@@ -183,15 +193,13 @@ class ChatRepository {
                 """, MESSAGE_MAPPER, roomId, limit);
     }
 
-    private static boolean isLockTimeout(DataAccessException error) {
-        if (error instanceof PessimisticLockingFailureException) {
-            return true;
-        }
+    private static String extractSqlState(DataAccessException error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof SQLException sql && PG_LOCK_NOT_AVAILABLE.equals(sql.getSQLState())) {
-                return true;
+            if (cause instanceof SQLException sql && sql.getSQLState() != null
+                    && sql.getSQLState().matches("[0-9A-Z]{5}")) {
+                return sql.getSQLState();
             }
         }
-        return false;
+        return "unknown";
     }
 }

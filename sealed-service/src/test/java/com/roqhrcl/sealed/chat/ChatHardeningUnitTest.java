@@ -1,6 +1,7 @@
 package com.roqhrcl.sealed.chat;
 
 import com.roqhrcl.common.error.BusinessException;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -11,9 +12,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.MessageDeliveryException;
@@ -123,6 +126,34 @@ class ChatHardeningUnitTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode().code())
                 .isEqualTo("CHAT_RATE_LIMITED");
+    }
+
+    @Test
+    void lockRoomDistinguishesLockTimeoutAndDeadlockLogsWhileReturning503(CapturedOutput logs) {
+        JdbcTemplate db = mock(JdbcTemplate.class);
+        var repo = new ChatRepository(db, 2000L);
+
+        when(db.queryForList(anyString(), Mockito.eq(Long.class), Mockito.eq(10L)))
+                .thenThrow(new CannotAcquireLockException("timeout", new SQLException("lock timeout", "55P03")));
+        assertThatThrownBy(() -> repo.lockRoom(10L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode().code())
+                .isEqualTo("CHAT_LOCK_TIMEOUT");
+        assertThat(logs.getAll())
+                .contains("CHAT_LOCK_TIMEOUT")
+                .contains("roomId=10")
+                .contains("sqlState=55P03");
+
+        when(db.queryForList(anyString(), Mockito.eq(Long.class), Mockito.eq(11L)))
+                .thenThrow(new CannotAcquireLockException("deadlock", new SQLException("deadlock", "40P01")));
+        assertThatThrownBy(() -> repo.lockRoom(11L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode().code())
+                .isEqualTo("CHAT_LOCK_TIMEOUT");
+        assertThat(logs.getAll())
+                .contains("CHAT_LOCK_DEADLOCK")
+                .contains("roomId=11")
+                .contains("sqlState=40P01");
     }
 
     private static Message<byte[]> subscribeMessage(Jwt jwt, String destination) {
