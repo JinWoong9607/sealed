@@ -228,13 +228,15 @@ class ChatWebSocketTest {
     @Test
     void rejectsSubscribeWhenJwtExpiresAfterConnect() throws Exception {
         long roomId = openRoom(7);
-        String shortLived = sign("sealed-auth", "7", 1);
+        // Use 2s TTL so JWT whole-second exp truncation always leaves >1s headroom for CONNECT on CI runners.
+        Instant expiresAt = Instant.now().plusSeconds(2);
+        String shortLived = sign("sealed-auth", "7", 2);
 
         try (var client = StompClient.open(port)) {
             client.connect(shortLived);
 
-            // Wait until the JWT is strictly past its expiration timestamp
-            Thread.sleep(1500);
+            // Wait until wall clock is strictly past the JWT's expiration timestamp
+            await().atMost(5, TimeUnit.SECONDS).until(() -> Instant.now().isAfter(expiresAt));
 
             client.send("SUBSCRIBE\nid:sub-expired\ndestination:/topic/chat/rooms/" + roomId + "\n\n\0");
             assertThat(client.expectRejected()).isTrue();
