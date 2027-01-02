@@ -1,33 +1,9 @@
-:root {
-  --bg: #f6f2ea;
-  --bg-accent: radial-gradient(circle at 12% 8%, rgba(155, 44, 44, 0.06), transparent 36%),
-    radial-gradient(circle at 88% 12%, rgba(183, 131, 56, 0.09), transparent 34%);
-  --surface: #fffdf9;
-  --surface-subtle: #faf6ee;
-  --border: #e5ddd0;
-  --border-strong: #d5c9b6;
-  --text: #1c1917;
-  --muted: #6c645a;
-  --primary: #9b2c2c;
-  --primary-hover: #7d2020;
-  --primary-soft: #f9ecea;
-  --gold: #a37028;
-  --gold-soft: #fbf3e2;
-  --indigo: #2c4a63;
-  --indigo-soft: #eaf1f6;
-  --success: #1f6a4a;
-  --success-soft: #e6f4ec;
-  --danger: #b42318;
-  --danger-soft: #fdeceb;
-  --neutral-soft: #efeae0;
-  --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.04), 0 4px 12px rgba(28, 25, 23, 0.04);
-  --shadow-md: 0 8px 28px rgba(28, 25, 23, 0.07), 0 1px 3px rgba(28, 25, 23, 0.04);
-  --radius: 16px;
-  --radius-sm: 10px;
-  --font-serif: 'Noto Serif KR', Georgia, serif;
-  --font-sans: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-}
+@layer theme, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import '@fontsource-variable/figtree/index.css';
+@import '@fontsource-variable/noto-sans-kr/index.css';
+@import './styles/tokens.css';
 
 * {
   box-sizing: border-box;
@@ -55,7 +31,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: rgba(255, 253, 249, 0.88);
+  background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
@@ -140,7 +116,7 @@ body {
   height: 22px;
   border-radius: 999px;
   background: var(--primary);
-  color: #fffdf9;
+  color: #ffffff;
   font-size: 0.72rem;
   font-weight: 700;
   display: inline-flex;
@@ -281,13 +257,13 @@ body {
 
 .btn--primary {
   background: var(--primary);
-  color: #fffdf9;
-  box-shadow: 0 2px 6px rgba(155, 44, 44, 0.22);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(109, 95, 209, 0.22);
 }
 
 .btn--primary:hover:not(:disabled) {
   background: var(--primary-hover);
-  box-shadow: 0 4px 12px rgba(155, 44, 44, 0.28);
+  box-shadow: 0 4px 12px rgba(109, 95, 209, 0.28);
 }
 
 .btn--ghost {
@@ -439,10 +415,10 @@ body {
   background: var(--surface-subtle);
 }
 
-.tab--active {
+.tab[data-state='active'] {
   color: var(--primary);
   background: var(--primary-soft);
-  border-color: #ecd0cc;
+  border-color: #dcd6fa;
 }
 
 /* Gift List */
@@ -563,7 +539,7 @@ body {
   margin-left: 6px;
   border-radius: 999px;
   background: var(--primary);
-  color: #fffdf9;
+  color: #ffffff;
   font-size: 0.72rem;
   font-weight: 700;
   font-family: var(--font-mono);
@@ -591,7 +567,7 @@ body {
 
 /* Stationery & Sealed Envelope */
 .content-box {
-  background: linear-gradient(180deg, #fffdf9 0%, #fcf8f0 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #fcf8f0 100%);
   border: 1px solid var(--border);
   border-top: 3px solid var(--gold);
   border-radius: 12px;
@@ -635,7 +611,7 @@ body {
 }
 
 .queue-box--ticket {
-  background: linear-gradient(135deg, #fffdf9 0%, #fbf5ea 100%);
+  background: linear-gradient(135deg, #ffffff 0%, #fbf5ea 100%);
   border: 1.5px dashed var(--gold);
 }
 
@@ -655,7 +631,7 @@ body {
   border-radius: 999px;
   background: var(--primary);
   display: inline-block;
-  box-shadow: 0 0 0 4px rgba(155, 44, 44, 0.16);
+  box-shadow: 0 0 0 4px rgba(109, 95, 209, 0.16);
 }
 
 .payment-meta {
@@ -792,7 +768,7 @@ body {
 .field textarea:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(155, 44, 44, 0.12);
+  box-shadow: 0 0 0 3px rgba(109, 95, 209, 0.12);
 }
 
 .field textarea {
@@ -888,7 +864,7 @@ body {
     border-radius: 0;
     border: none;
     border-top: 1px solid var(--border);
-    background: rgba(255, 253, 249, 0.94);
+    background: rgba(255, 255, 255, 0.94);
     backdrop-filter: blur(14px);
     padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 20px rgba(28, 25, 23, 0.06);
@@ -1024,4 +1000,16 @@ body {
     flex-direction: column;
     gap: 6px;
   }
+}
+
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.tabs[role="tablist"] { margin: 0; border: 0; padding: 4px; background: var(--surface-subtle); border-radius: 14px; gap: 2px; }
+.tabs .tab { margin: 0; border: 0; border-radius: 11px; font-size: .875rem; }
+.tabs .tab[data-state="active"] { color: var(--primary-hover); background: var(--surface); box-shadow: var(--shadow-sm); }
+[role="tabpanel"] { padding-top: 20px; }
+.gift-item { border-radius: 16px; }
+.gift-item:hover { background: var(--primary-soft); }
+.gift-link { overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .tabs .tab, .tabs + button { padding-inline: 7px; font-size: .8rem; }
 }

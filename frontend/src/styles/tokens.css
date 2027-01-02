@@ -1,0 +1,29 @@
+:root {
+  --bg: #faf9f6;
+  --bg-accent: none;
+  --surface: #ffffff;
+  --surface-subtle: #f1efea;
+  --border: #e7e5e2;
+  --border-strong: #d6d2dc;
+  --text: #201e1d;
+  --muted: #67636b;
+  --primary: #6d5fd1;
+  --primary-hover: #5b4cc4;
+  --primary-soft: #f1effb;
+  --gold: #a37028;
+  --gold-soft: #fbf3e2;
+  --indigo: #2c4a63;
+  --indigo-soft: #eaf1f6;
+  --success: #1f6a4a;
+  --success-soft: #e6f4ec;
+  --danger: #b42318;
+  --danger-soft: #fdeceb;
+  --neutral-soft: #efeae0;
+  --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.04), 0 4px 12px rgba(28, 25, 23, 0.04);
+  --shadow-md: 0 8px 28px rgba(28, 25, 23, 0.07), 0 1px 3px rgba(28, 25, 23, 0.04);
+  --radius: 16px;
+  --radius-sm: 10px;
+  --font-serif: var(--font-sans);
+  --font-sans: 'Figtree Variable', 'Noto Sans KR Variable', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}

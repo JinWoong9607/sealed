@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AuthedLayout } from '@/app/components/AuthedLayout';
 import {
   cancelGift,
-  getGift,
+  useGiftDetail,
+  useRefreshGifts,
   GiftDetailCard,
   GiftTimeline,
-  type GiftDetail,
 } from '@/features/gifts';
 import {
   lookupPayment,
@@ -21,35 +21,14 @@ export function GiftDetailRoute() {
   const { session } = useAuth();
   const giftId = Number(rawId);
 
-  const [gift, setGift] = useState<GiftDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data: gift = null, isLoading: loading, error: failure } = useGiftDetail(giftId);
+  const loadGift = useRefreshGifts();
+  const error = !Number.isSafeInteger(giftId) || giftId <= 0 ? '유효하지 않은 선물 ID입니다.'
+    : failure instanceof ApiError ? failure.message : failure ? '선물 정보를 불러오지 못했습니다.' : null;
   const [canceling, setCanceling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [payment, setPayment] = useState<Payment | null>(null);
   const [paymentKey, setPaymentKey] = useState<string | null>(null);
-
-  const loadGift = useCallback(async () => {
-    if (!Number.isInteger(giftId) || giftId <= 0) {
-      setError('유효하지 않은 선물 ID입니다.');
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const detail = await getGift(giftId);
-      setGift(detail);
-    } catch (err: unknown) {
-      setError(err instanceof ApiError ? err.message : '선물 정보를 불러오지 못했습니다.');
-    } finally {
-      setLoading(false);
-    }
-  }, [giftId]);
-
-  useEffect(() => {
-    void loadGift();
-  }, [loadGift]);
 
   const handlePaymentChange = useCallback(
     (nextPayment: Payment, key: string) => {

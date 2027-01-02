@@ -1,3 +1,4 @@
+import { AppProvider } from '../provider';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -5,6 +6,7 @@ import { AppRoutes } from '../router';
 
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ session: { accessToken: 'jwt', account: { userId: 1 } } }),
+  AuthProvider: ({ children }: { children: React.ReactNode }) => children,
   ProtectedRoute: ({ children }: { children: React.ReactNode }) => children,
 }));
 
@@ -72,7 +74,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 async function enter() {
-  render(<MemoryRouter initialEntries={['/gifts/7/chat']}><AppRoutes /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/gifts/7/chat']}><AppProvider><AppRoutes /></AppProvider></MemoryRouter>);
   await screen.findByText('메시지 1');
   await screen.findByText('연결됨');
 }
@@ -129,7 +131,7 @@ it.each([429, 503])('retries HTTP %i with the same UUID', async code => {
 });
 
 it('opens the chat from gift details', async () => {
-  render(<MemoryRouter initialEntries={['/gifts/7']}><AppRoutes /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/gifts/7']}><AppProvider><AppRoutes /></AppProvider></MemoryRouter>);
   fireEvent.click(await screen.findByRole('link', { name: '선물 채팅' }));
   expect(await screen.findByText('메시지 1')).toBeVisible();
 });
@@ -149,4 +151,11 @@ it('debounces read updates to the latest contiguous seq', async () => {
   }
   await waitFor(() => expect(events).toContain('{"lastReadSeq":4}'));
   expect(events.filter(event => event === 'PUT /api/chat/rooms/4/read')).toHaveLength(1);
+});
+
+it('keeps the conversation focused with a single back link and no global menu', async () => {
+  await enter();
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /선물 상세/ })).toHaveAttribute('href', '/gifts/7');
+  expect(screen.getByRole('log')).toHaveClass('chat-log');
 });
